@@ -1294,13 +1294,77 @@ def deco(land, kind, step):
             d.line([(m, foot), mid, end], fill=rgb(FERN[land][n % 2]), width=3 if land == 3 else 2 if land == 0 else 1)
     return edged(im, line) if line else im
 
+#  What a finger presses, where there are no keys: a stick pushed left and right (the plate it stands in, and its knob as it is and held), jump and
+#  bite, each as it is and pressed; and three small ones (a pause, the
+#  sound on, the sound off).
+TPAD = 60
+
+
+def pad(kind, down):
+    im = Image.new("RGBA", (TPAD, TPAD), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.ellipse([1, 1, TPAD - 2, TPAD - 2], fill=(254, 214, 225, 120) if down else (16, 22, 34, 120), outline=(224, 230, 242, 235 if down else 170))
+    d.arc([5, 5, TPAD - 6, TPAD - 6], 200, 340, fill=(255, 255, 255, 110 if down else 60))
+    ink = (255, 255, 255, 255 if down else 215)
+    c = TPAD // 2
+    if kind in ("left", "right"):
+        s = -1 if kind == "left" else 1
+        d.polygon([(c + s * 13, c), (c - s * 7, c - 14), (c - s * 7, c + 14)], fill=ink)
+    elif kind == "jump":
+        d.polygon([(c, c - 16), (c - 15, c), (c - 6, c), (c - 6, c + 14), (c + 5, c + 14), (c + 5, c), (c + 14, c)], fill=ink)
+    else:
+        #  a shark's jaws: two rows of teeth
+        for i in range(4):
+            x = c - 16 + i * 8
+            d.polygon([(x, c - 12), (x + 7, c - 12), (x + 3, c - 2), (x + 4, c - 2)], fill=ink)
+            d.polygon([(x + 4, c + 12), (x + 11, c + 12), (x + 7, c + 2), (x + 8, c + 2)], fill=ink)
+        d.line([(c - 17, c - 13), (c + 16, c - 13)], fill=ink, width=2)
+        d.line([(c - 13, c + 13), (c + 20, c + 13)], fill=ink, width=2)
+    return im
+
+
+def stick_base():
+    """What the stick stands in: a round plate, as big as the jump one."""
+    im = Image.new("RGBA", (TPAD, TPAD), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.ellipse([1, 1, TPAD - 2, TPAD - 2], fill=(16, 22, 34, 120), outline=(224, 230, 242, 170))
+    d.arc([5, 5, TPAD - 6, TPAD - 6], 200, 340, fill=(255, 255, 255, 60))
+    return im
+
+
+def stick_knob(down):
+    im = Image.new("RGBA", (TPAD, TPAD), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    a, b = 14, TPAD - 15
+    d.ellipse([a, a, b, b], fill=(254, 214, 225, 240) if down else (224, 230, 242, 220), outline=(16, 22, 34, 210))
+    d.arc([a + 3, a + 3, b - 3, b - 3], 200, 340, fill=(255, 255, 255, 255))
+    d.arc([a + 3, a + 3, b - 3, b - 3], 20, 160, fill=(16, 22, 34, 70))
+    return im
+
+
+def pad_small(kind):
+    im = Image.new("RGBA", (28, 28), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.ellipse([1, 1, 26, 26], fill=(16, 22, 34, 120), outline=(224, 230, 242, 170))
+    ink = (255, 255, 255, 225)
+    if kind == "pause":
+        d.rectangle([9, 8, 11, 19], fill=ink)
+        d.rectangle([16, 8, 18, 19], fill=ink)
+    else:
+        d.ellipse([8, 15, 13, 19], fill=ink)
+        d.line([(13, 17), (13, 7)], fill=ink)
+        d.line([(13, 7), (18, 9), (18, 12)], fill=ink)
+        if kind == "quiet":
+            d.line([(7, 21), (20, 6)], fill=(255, 92, 138, 255), width=2)
+    return im
+
 
 def main():
     where = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.abspath(__file__))
     rows = CH * len(ROWS) * 2
     bites = BH * ((len(BITE) + 1) // 2)
     top = rows + bites + FH * len(FISH)       # where the critters start
-    sheet = Image.new("RGBA", (CW * 5, top + LANDS * (BUN[1] + VAC[1] + CUC[1]) + 3 * ITEM + 3 * POOL[1] + ICE[1] + 28 + 22 + 56 + 16 + 16 + 26 + LANDS * DECO), (0, 0, 0, 0))
+    sheet = Image.new("RGBA", (CW * 5, top + LANDS * (BUN[1] + VAC[1] + CUC[1]) + 3 * ITEM + 3 * POOL[1] + ICE[1] + 28 + 22 + 56 + 16 + 16 + 26 + LANDS * DECO + 2 * TPAD + 28), (0, 0, 0, 0))
     for f, (face, shark) in enumerate(ROWS):
         for i, pose in enumerate(POSES):
             img = picture(pose, face, shark)
@@ -1359,6 +1423,16 @@ def main():
         for kind in range(5):
             for i in range(2):
                 sheet.paste(deco(land, kind, i), ((kind * 2 + i) * DECO, top + land * DECO))
+    top += LANDS * DECO
+    sheet.paste(stick_base(), (0, top))
+    for i in range(2):
+        sheet.paste(stick_knob(i == 1), (i * TPAD, top + TPAD))
+    for i, kind in enumerate(("jump", "bite")):
+        for row in range(2):
+            sheet.paste(pad(kind, row == 1), ((i + 2) * TPAD, top + row * TPAD))
+    for i, kind in enumerate(("pause", "sound", "quiet")):
+        sheet.paste(pad_small(kind), (i * 28, top + 2 * TPAD))
+    print("the pads are at", top)
     #  the world (make_world.py), to the right of all that: the sheet is 1024 across, and src/atlas.rs says where each picture of it is
     import make_world
     pictures = make_world.everything()

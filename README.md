@@ -18,6 +18,18 @@ P or Esc pause · R start over · M sound · Enter start · Q close. A game cont
 
 The best score and easy mode are kept in `~/.local/share/peekrun/peekrun.json`.
 
+## In a browser
+
+    web/build.sh              # makes web/dist: a folder to put on any web server as it is
+    web/build.sh serve        # and serves it at http://localhost:8017
+    web/build.sh serve lan    # the same, to the whole network: a phone on the same Wi-Fi can open it
+
+The same game, compiled to WebAssembly: drawn with WebGPU, or WebGL where there is none. On a phone or a tablet, what a finger
+presses is drawn over the view (left and right under the left thumb, jump under the right, the jaws once she is a shark), and
+"Add to Home Screen" opens it without the browser's bars. Each song is fetched when its land is first reached; the best score is
+kept by the browser. Needs Rust's `wasm32-unknown-unknown` target and `wasm-bindgen-cli` (see the top of `web/build.sh`).
+In the page's address, `?demo=0..9&land=0..5` makes the game play itself, and `?touch` shows what fingers press without one.
+
 ## Tests (no window, no sound)
 
     peekrun --shot out.png [--at SECONDS] [--size WxH]    # with PEEK_DEMO=0..9 the game plays itself

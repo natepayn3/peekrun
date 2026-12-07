@@ -6,19 +6,189 @@
 //! goes quiet over a second and a half, then the new one starts and comes in over as long.
 
 use crate::game::Snd;
-use rodio::{OutputStream, OutputStreamBuilder, Sink, Source};
+#[cfg(not(target_arch = "wasm32"))]
+use rodio::{OutputStream, OutputStreamBuilder};
+use rodio::{Sink, Source};
 use std::io::Cursor;
 use std::time::Duration;
 
 const RATE: u32 = 44100;
-static SONGS: [(&str, &[u8]); 6] = [
-    ("Meadow", include_bytes!("../assets/songs/Meadow.ogg")),
-    ("Ice", include_bytes!("../assets/songs/Ice.ogg")),
-    ("Desert", include_bytes!("../assets/songs/Desert.ogg")),
-    ("Lava Cave", include_bytes!("../assets/songs/Lava Cave.ogg")),
-    ("Neon City", include_bytes!("../assets/songs/Neon City.ogg")),
-    ("The Barrens", include_bytes!("../assets/songs/The Barrens.ogg")),
+const NAMES: [&str; 6] = ["Meadow", "Ice", "Desert", "Lava Cave", "Neon City", "The Barrens"];
+/// The songs come inside the program; in a browser they are beside the page, and each is fetched when it is first wanted.
+#[cfg(not(target_arch = "wasm32"))]
+static SONGS: [&[u8]; 6] = [
+    include_bytes!("../assets/songs/Meadow.ogg"),
+    include_bytes!("../assets/songs/Ice.ogg"),
+    include_bytes!("../assets/songs/Desert.ogg"),
+    include_bytes!("../assets/songs/Lava Cave.ogg"),
+    include_bytes!("../assets/songs/Neon City.ogg"),
+    include_bytes!("../assets/songs/The Barrens.ogg"),
 ];
+
+/// In a browser, what the sound plays through: everything is mixed here, and a frame's worth of it is posted every frame (`pump`) to the
+/// browser's own sound thread (web/sound.js), which plays it out. It is kept a sixteenth of a second ahead of what is heard, and never
+/// gets further behind the game than that. Where a browser has no such thread (an old one, or a page not served over https), it is
+/// handed over as small pieces to be played at set times instead: the same, but the browser has every piece to clear away after.
+#[cfg(target_arch = "wasm32")]
+struct OutputStream {
+    ctx: web_sys::AudioContext,
+    mixer: rodio::mixer::Mixer,
+    mixed: rodio::mixer::MixerSource,
+    rate: u32,
+    /// The way to the sound thread: not there yet, there, or not to be had.
+    way: std::rc::Rc<std::cell::RefCell<Way>>,
+    /// The page's own clock when sound was last posted, and the part of a sample left over then.
+    last: Option<f64>,
+    owed: f64,
+    /// (The other way.) When the next piece is to be heard.
+    next: f64,
+    piece: Vec<f32>,
+    side: Vec<f32>,
+}
+#[cfg(target_arch = "wasm32")]
+enum Way {
+    Coming,
+    Thread(web_sys::MessagePort),
+    Pieces,
+}
+#[cfg(target_arch = "wasm32")]
+impl OutputStream {
+    /// How far ahead of what is heard sound is kept, in seconds: a frame that comes late by less than this is not heard.
+    const AHEAD: f64 = 0.06;
+    /// (The other way.) How many samples are handed over at a time.
+    const PIECE: usize = 1024;
+
+    fn open() -> Option<OutputStream> {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        let ctx = web_sys::AudioContext::new().ok()?;
+        let rate = ctx.sample_rate() as u32;
+        let (mixer, mixed) = rodio::mixer::mixer(2, rate);
+        let way = Rc::new(RefCell::new(Way::Coming));
+        match ctx.audio_worklet().and_then(|w| w.add_module("sound.js")) {
+            Ok(loading) => {
+                let (ctx, way) = (ctx.clone(), way.clone());
+                wasm_bindgen_futures::spawn_local(async move {
+                    let made = async {
+                        wasm_bindgen_futures::JsFuture::from(loading).await.ok()?;
+                        let opts = web_sys::AudioWorkletNodeOptions::new();
+                        opts.set_number_of_inputs(0);
+                        opts.set_number_of_outputs(1);
+                        opts.set_output_channel_count(&js_sys::Array::of1(&2.into()));
+                        let node = web_sys::AudioWorkletNode::new_with_options(&ctx, "peek-sound", &opts).ok()?;
+                        node.connect_with_audio_node(&ctx.destination()).ok()?;
+                        node.port().ok()
+                    }
+                    .await;
+                    *way.borrow_mut() = made.map_or(Way::Pieces, Way::Thread);
+                });
+            }
+            Err(_) => *way.borrow_mut() = Way::Pieces,
+        }
+        Some(OutputStream { ctx, mixer, mixed, rate, way, last: None, owed: 0.0, next: 0.0, piece: Vec::new(), side: vec![0.0; Self::PIECE] })
+    }
+    fn mixer(&self) -> &rodio::mixer::Mixer {
+        &self.mixer
+    }
+    fn pump(&mut self) {
+        let now = self.ctx.current_time();
+        let way = self.way.borrow();
+        match &*way {
+            Way::Coming => {}
+            // as much as has been heard since the last time (the first time: as much as is kept ahead); after a long stop, not all of it
+            Way::Thread(port) => {
+                let due = match self.last {
+                    Some(last) => (now - last).clamp(0.0, 0.25),
+                    None => Self::AHEAD,
+                } * self.rate as f64
+                    + self.owed;
+                self.last = Some(now);
+                let n = due.floor();
+                self.owed = due - n;
+                if n < 1.0 {
+                    return;
+                }
+                self.piece.clear();
+                for _ in 0..n as usize * 2 {
+                    self.piece.push(self.mixed.next().unwrap_or(0.0));
+                }
+                let arr = js_sys::Float32Array::from(&self.piece[..]);
+                let _ = port.post_message_with_transferable(&arr, &js_sys::Array::of1(&arr.buffer()));
+            }
+            Way::Pieces => {
+                // (nothing was ready in time, or it has been standing still: from now, not from then)
+                if self.next < now + 0.01 {
+                    self.next = now + 0.02;
+                }
+                let long = Self::PIECE as f64 / self.rate as f64;
+                self.piece.resize(Self::PIECE * 2, 0.0);
+                while self.next < now + Self::AHEAD + 0.02 {
+                    for v in self.piece.iter_mut() {
+                        *v = self.mixed.next().unwrap_or(0.0);
+                    }
+                    let Ok(buf) = self.ctx.create_buffer(2, Self::PIECE as u32, self.rate as f32) else { return };
+                    for ch in 0..2 {
+                        for (i, v) in self.side.iter_mut().enumerate() {
+                            *v = self.piece[i * 2 + ch];
+                        }
+                        let _ = buf.copy_to_channel(&self.side, ch as i32);
+                    }
+                    let Ok(src) = self.ctx.create_buffer_source() else { return };
+                    src.set_buffer(Some(&buf));
+                    let _ = src.connect_with_audio_node(&self.ctx.destination());
+                    let _ = src.start_with_when(self.next);
+                    self.next += long;
+                }
+            }
+        }
+    }
+    /// (?fps) Which way the sound goes.
+    pub fn how(&self) -> &'static str {
+        match &*self.way.borrow() {
+            Way::Coming => "sound coming",
+            Way::Thread(_) => "sound thread",
+            Way::Pieces => "sound pieces",
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+mod fetched {
+    use std::cell::RefCell;
+    use std::sync::Arc;
+    use wasm_bindgen::JsCast;
+
+    thread_local! {
+        static GOT: RefCell<[Option<Arc<[u8]>>; 6]> = const { RefCell::new([None, None, None, None, None, None]) };
+        static ASKED: RefCell<[bool; 6]> = const { RefCell::new([false; 6]) };
+    }
+
+    async fn fetch(url: String) -> Option<Vec<u8>> {
+        let win = web_sys::window()?;
+        let resp: web_sys::Response = wasm_bindgen_futures::JsFuture::from(win.fetch_with_str(&url)).await.ok()?.dyn_into().ok()?;
+        if !resp.ok() {
+            return None;
+        }
+        let buf = wasm_bindgen_futures::JsFuture::from(resp.array_buffer().ok()?).await.ok()?;
+        Some(js_sys::Uint8Array::new(&buf).to_vec())
+    }
+
+    /// A land's song, if it has come; if it has not been asked for, it is now.
+    pub fn get(land: usize) -> Option<Arc<[u8]>> {
+        if let Some(d) = GOT.with(|g| g.borrow()[land].clone()) {
+            return Some(d);
+        }
+        if !ASKED.with(|a| std::mem::replace(&mut a.borrow_mut()[land], true)) {
+            let url = format!("songs/{}.ogg", super::NAMES[land].replace(' ', "%20"));
+            wasm_bindgen_futures::spawn_local(async move {
+                if let Some(d) = fetch(url).await {
+                    GOT.with(|g| g.borrow_mut()[land] = Some(Arc::from(d)));
+                }
+            });
+        }
+        None
+    }
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Wave {
@@ -125,6 +295,9 @@ pub struct Audio {
     volume: f32,
     cur: Option<usize>,  // the song last started (it may have ended)
     next: Option<usize>, // the song to start once the one playing has faded
+    #[allow(dead_code)]
+    wait: Option<usize>, // (in a browser) the song to start once it has been fetched
+    want: bool,          // sound is wanted, but what plays it is not open yet (a browser opens it at the first key or touch)
     fade: f32,           // how loud the music is meanwhile, 0 to 1
     /// The name of a song that has just started, for the scene to show.
     pub started: Option<&'static str>,
@@ -133,12 +306,32 @@ pub struct Audio {
 impl Audio {
     /// With `on` false (a test), or with nothing to play through, everything here does nothing.
     pub fn new(on: bool) -> Audio {
-        let out = if on { OutputStreamBuilder::open_default_stream().ok() } else { None };
-        let out = out.map(|mut o| {
-            o.log_on_drop(false);
-            o
-        });
-        Audio { out, sink: None, muted: false, volume: 0.55, cur: None, next: None, fade: 1.0, started: None }
+        let mut a = Audio { out: None, sink: None, muted: false, volume: 0.55, cur: None, next: None, wait: None, want: on, fade: 1.0, started: None };
+        if cfg!(not(target_arch = "wasm32")) {
+            a.wake();
+        }
+        a
+    }
+
+    /// Opens what the sound plays through, if it is wanted and not open. A browser lets a page be heard only once it has been pressed or
+    /// touched: there, this is for then. True if it opened now.
+    pub fn wake(&mut self) -> bool {
+        if !self.want || self.out.is_some() {
+            return false;
+        }
+        self.want = false;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.out = OutputStreamBuilder::open_default_stream().ok().map(|mut o| {
+                o.log_on_drop(false);
+                o
+            });
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.out = OutputStream::open();
+        }
+        self.out.is_some()
     }
 
     pub fn play(&mut self, s: Snd) {
@@ -170,12 +363,20 @@ impl Audio {
         if self.muted {
             return;
         }
-        let Ok(song) = rodio::Decoder::new_vorbis(Cursor::new(SONGS[land].1)) else { return };
+        #[cfg(not(target_arch = "wasm32"))]
+        let data = SONGS[land];
+        #[cfg(target_arch = "wasm32")]
+        let Some(data) = fetched::get(land) else {
+            self.wait = Some(land);
+            return;
+        };
+        self.wait = None;
+        let Ok(song) = rodio::Decoder::new_vorbis(Cursor::new(data)) else { return };
         let sink = Sink::connect_new(out.mixer());
         sink.set_volume(self.volume * self.fade * self.fade);
         sink.append(song);
         self.sink = Some(sink);
-        self.started = Some(SONGS[land].0);
+        self.started = Some(NAMES[land]);
     }
 
     /// What should be playing now is, if it is not already. `again`: start it even if it is the song that was last started and has ended.
@@ -207,12 +408,35 @@ impl Audio {
             }
             self.cur = None;
             self.next = None;
+            self.wait = None;
         } else {
             self.sync(land, true);
         }
     }
 
+    /// (?fps) How the sound is played, in a browser.
+    pub fn how(&self) -> &'static str {
+        #[cfg(target_arch = "wasm32")]
+        if let Some(out) = &self.out {
+            return out.how();
+        }
+        ""
+    }
+
     pub fn tick(&mut self, dt: f32) {
+        #[cfg(target_arch = "wasm32")]
+        if let Some(out) = self.out.as_mut() {
+            out.pump();
+        }
+        // (in a browser) the song that was waited for has come: it starts, if it is still the one wanted
+        #[cfg(target_arch = "wasm32")]
+        if let Some(l) = self.wait {
+            if self.cur != Some(l) || self.muted {
+                self.wait = None;
+            } else if fetched::get(l).is_some() {
+                self.start(l);
+            }
+        }
         // the fade: down while a song waits its turn, then it starts, and up again
         let was = self.fade;
         if let Some(n) = self.next {

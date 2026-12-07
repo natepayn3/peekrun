@@ -33,7 +33,6 @@ struct VO { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32>, @loca
 }
 ";
 
-const SAMPLES: u32 = 4;
 const STENCIL: wgpu::TextureFormat = wgpu::TextureFormat::Depth24PlusStencil8;
 
 /// The ways of drawing, for one kind of target.
@@ -49,6 +48,8 @@ pub struct Gfx {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     format: wgpu::TextureFormat,
+    /// How many samples a pixel the window is drawn with: four, or one where its pixels are too small to see the edges of (a phone's).
+    samples: u32,
     big: Pipes,
     small: Pipes,
     blit: wgpu::RenderPipeline,
@@ -78,7 +79,7 @@ fn stencil_of(view: &wgpu::TextureView) -> wgpu::RenderPassDepthStencilAttachmen
 }
 
 impl Gfx {
-    pub fn new(device: wgpu::Device, queue: wgpu::Queue, format: wgpu::TextureFormat) -> Gfx {
+    pub fn new(device: wgpu::Device, queue: wgpu::Queue, format: wgpu::TextureFormat, samples: u32) -> Gfx {
         // her pictures
         let mut dec = png::Decoder::new(std::io::Cursor::new(SPRITES));
         dec.set_transformations(png::Transformations::normalize_to_color8() | png::Transformations::ALPHA);
@@ -156,12 +157,12 @@ impl Gfx {
             clip_push: make(&main, "vs", "fs_solid", &vlayout, wgpu::StencilOperation::IncrementClamp, false, samples, format),
             clip_pop: make(&main, "vs", "fs_solid", &vlayout, wgpu::StencilOperation::DecrementClamp, false, samples, format),
         };
-        let (big, small) = (pipes(SAMPLES, format), pipes(1, SMALL));
-        let blit = make(&main, "vs", "fs_layer", &vlayout, keep, true, SAMPLES, format);
+        let (big, small) = (pipes(samples, format), pipes(1, SMALL));
+        let blit = make(&main, "vs", "fs_layer", &vlayout, keep, true, samples, format);
         let caps = (1 << 20, 1 << 19);
         let vbuf = buffer(&device, caps.0, wgpu::BufferUsages::VERTEX);
         let ibuf = buffer(&device, caps.1, wgpu::BufferUsages::INDEX);
-        Gfx { device, queue, format, big, small, blit, layout, bind, ubuf, small_bind, small_ubuf, small_targets: None, linear, vbuf, ibuf, caps, targets: None }
+        Gfx { device, queue, format, samples, big, small, blit, layout, bind, ubuf, small_bind, small_ubuf, small_targets: None, linear, vbuf, ibuf, caps, targets: None }
     }
 
     /// Draws what the canvas holds onto `target`, `w` by `h` real pixels.
@@ -170,7 +171,7 @@ impl Gfx {
         if !self.targets.as_ref().is_some_and(|t| t.0 == w && t.1 == h) {
             let tex = |format, label| {
                 self.device
-                    .create_texture(&wgpu::TextureDescriptor { label: Some(label), size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: SAMPLES, dimension: wgpu::TextureDimension::D2, format, usage: wgpu::TextureUsages::RENDER_ATTACHMENT, view_formats: &[] })
+                    .create_texture(&wgpu::TextureDescriptor { label: Some(label), size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: self.samples, dimension: wgpu::TextureDimension::D2, format, usage: wgpu::TextureUsages::RENDER_ATTACHMENT, view_formats: &[] })
                     .create_view(&Default::default())
             };
             self.targets = Some((w, h, tex(self.format, "samples"), tex(STENCIL, "stencil")));
@@ -224,7 +225,9 @@ impl Gfx {
         }
         {
             let (_, _, color, stencil) = self.targets.as_ref().unwrap();
-            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: None, color_attachments: &[Some(attach(color, Some(target), false))], depth_stencil_attachment: Some(stencil_of(stencil)), timestamp_writes: None, occlusion_query_set: None, multiview_mask: None });
+            // (one sample a pixel: straight onto the window, with nothing to bring down to it after)
+            let onto = if self.samples == 1 { attach(target, None, true) } else { attach(color, Some(target), false) };
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: None, color_attachments: &[Some(onto)], depth_stencil_attachment: Some(stencil_of(stencil)), timestamp_writes: None, occlusion_query_set: None, multiview_mask: None });
             self.draw(&mut pass, before, &self.big, &self.bind);
             self.draw(&mut pass, after, &self.big, &self.bind);
         }
@@ -261,6 +264,7 @@ impl Gfx {
     }
 
     /// One frame as a picture file (a test's): drawn off the screen, `w` by `h`.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn shot(&mut self, cv: &Canvas, w: u32, h: u32, time: f32, scale: f32, path: &str) -> Result<(), String> {
         let tex = self.device.create_texture(&wgpu::TextureDescriptor { label: None, size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: self.format, usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC, view_formats: &[] });
         self.render(cv, &tex.create_view(&Default::default()), w, h, time, scale);

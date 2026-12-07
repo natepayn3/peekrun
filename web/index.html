@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Peek Run">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="theme-color" content="#4b525d">
+<title>Peek Run</title>
+<link rel="icon" href="icon.svg">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="manifest" href="manifest.json">
+<style>
+  /* the page is the game's window: nothing of it scrolls, zooms, or is picked up by a finger held on it */
+  html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: #4b525d; touch-action: none; }
+  body { position: fixed; inset: 0; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+  canvas { display: block; width: 100%; height: 100%; outline: none; touch-action: none; }
+  #note { position: fixed; inset: 0; margin: 0; display: grid; place-items: center; padding: 1.5rem; text-align: center; color: #e0e6f2; font: 600 1rem system-ui, sans-serif; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="peekrun" tabindex="0"></canvas>
+<p id="note">Peek Run is loading…</p>
+<script>
+  // A phone that is asked to wait for a page's say on every touch (may it scroll? may it zoom?) holds the next frame back while it
+  // waits: so nothing here asks. The page never scrolls or zooms as it is (touch-action, above), and whatever listens for a touch
+  // is told so only afterwards.
+  (() => {
+    const add = EventTarget.prototype.addEventListener;
+    EventTarget.prototype.addEventListener = function (type, fn, how) {
+      if (type === "touchstart" || type === "touchmove" || type === "touchend" || type === "touchcancel" || type === "wheel") {
+        how = typeof how === "object" && how ? { ...how, passive: true } : { capture: !!how, passive: true };
+        // (and what it then asks for anyway is quietly not done, instead of the browser complaining of it each time)
+        if (typeof fn === "function") {
+          const real = fn;
+          fn = function (ev) { ev.preventDefault = () => {}; return real.call(this, ev); };
+        }
+      }
+      return add.call(this, type, fn, how);
+    };
+  })();
+</script>
+<script>
+  // A browser lets a page be heard only from inside a press, a touch or a key: whatever the game opens to play through is
+  // kept here, and started again inside every one of those until it runs.
+  // An iPhone or iPad whose side switch is on silent plays nothing a page makes this way, only what an <audio> element plays:
+  // so there, one plays silence the whole time, and the phone then treats the page's sound as it does music.
+  (() => {
+    const made = (window.peekAudio = []);
+    window.peekHush = () => (hush ? (hush.paused ? "hush off" : "hush on") : told ? "session" : "plain");
+    for (const name of ["AudioContext", "webkitAudioContext"]) {
+      const Real = window[name];
+      if (!Real) continue;
+      window[name] = function (...a) {
+        const c = new Real(...a);
+        made.push(c);
+        return c;
+      };
+      window[name].prototype = Real.prototype;
+    }
+    // (a newer one can simply be told so; the silence is for those that cannot, and it is a long one: starting it over is not free)
+    let told = false;
+    try { if (navigator.audioSession) { navigator.audioSession.type = "playback"; told = true; } } catch {}
+    const apple = !told && !/[?&]nohush/.test(location.search) && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
+    let hush = null;
+    if (apple) {
+      // (a minute of silence, as a sound file)
+      const n = 480000, wav = new DataView(new ArrayBuffer(44 + n));
+      const put = (at, text) => [...text].forEach((ch, i) => wav.setUint8(at + i, ch.charCodeAt(0)));
+      put(0, "RIFF"); wav.setUint32(4, 36 + n, true); put(8, "WAVEfmt "); wav.setUint32(16, 16, true); wav.setUint16(20, 1, true);
+      wav.setUint16(22, 1, true); wav.setUint32(24, 8000, true); wav.setUint32(28, 8000, true); wav.setUint16(32, 1, true);
+      wav.setUint16(34, 8, true); put(36, "data"); wav.setUint32(40, n, true);
+      new Uint8Array(wav.buffer, 44).fill(128);
+      hush = new Audio(URL.createObjectURL(new Blob([wav.buffer], { type: "audio/wav" })));
+      hush.loop = true;
+      hush.setAttribute("playsinline", "");
+      hush.setAttribute("x-webkit-airplay", "deny");
+    }
+    // (only inside what a browser takes for a real press: asked for at any other moment, a phone starts its sound and stops it again,
+    // and the picture stands still while it does; and not over and over)
+    let asked = -1e9;
+    const wake = () => {
+      if (hush && hush.paused) hush.play().catch(() => {});
+      for (const c of made) {
+        if (c.state === "running" || c.state === "closed" || performance.now() - asked < 1500) continue;
+        asked = performance.now();
+        c.resume().catch(() => {});
+      }
+    };
+    for (const e of ["touchend", "click", "keydown"]) window.addEventListener(e, wake, true);
+    document.addEventListener("visibilitychange", () => { if (document.hidden) { if (hush) hush.pause(); } else wake(); });
+  })();
+</script>
+<script type="module">
+  import init from "./peekrun.js";
+  const note = document.getElementById("note");
+  const canvas = document.getElementById("peekrun");
+  for (const e of ["contextmenu", "gesturestart", "dblclick"]) document.addEventListener(e, (ev) => ev.preventDefault());
+  init({ module_or_path: "./peekrun_bg.wasm" }).then(
+    () => canvas.focus(),
+    (e) => { if (note.isConnected) note.textContent = "Peek Run could not start: " + (e && e.message ? e.message : e); },
+  );
+</script>
+</body>
+</html>

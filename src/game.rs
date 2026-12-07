@@ -1428,7 +1428,7 @@ impl Game {
     /// A test's: the game plays itself ($PEEK_DEMO). 2: with catnip and a star just ahead; 3: with the lands 70 m long; 4: standing still among
     /// the things in the way; 5: a shark and two critters just ahead; 6, 7, 8, 9, 0: starting in the ice, the desert, the cave, the city, the
     /// wasteland. With $PEEK_LAND=0..5, any of them in that land.
-    pub fn demo(&mut self, v: char) {
+    pub fn demo(&mut self, v: char, land: Option<i32>) {
         if v == '3' {
             self.zone = 70.0;
         }
@@ -1439,7 +1439,7 @@ impl Game {
             self.land0 = 5;
         }
         // ($PEEK_LAND=0..5: whichever it is, in that land)
-        if let Some(l) = std::env::var("PEEK_LAND").ok().and_then(|l| l.trim().parse::<i32>().ok()).filter(|l| (0..=5).contains(l)) {
+        if let Some(l) = land.filter(|l| (0..=5).contains(l)) {
             self.land0 = l;
         }
         self.demo = true;

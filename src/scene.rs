@@ -107,6 +107,16 @@ pub enum Zone {
     View,
 }
 
+/// What a finger presses, where there are no keys.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Pad {
+    Stick,
+    Jump,
+    Bite,
+    Pause,
+    Sound,
+}
+
 pub struct Scene {
     pub time: f32,
     pub theme: Theme,
@@ -142,6 +152,16 @@ pub struct Scene {
     /// The song that has just started, and the seconds since it did.
     pub song: String,
     pub song_t: f32,
+    /// In a browser: the page is the window, so there is no bar to move it by, no cross and no edge of its own.
+    pub bare: bool,
+    /// A finger has touched it: what is pressed is drawn (see `pads`), and what is said of keys is said of that.
+    pub touch: bool,
+    /// Which of them are held now: the stick, (nothing), jump, bite.
+    pub held: [bool; 4],
+    /// The stick: how far it is pushed, -1 to 1.
+    pub knob: f32,
+    /// A test's (?fps): how fast it is drawn, written in the corner.
+    pub fps: Option<String>,
 }
 
 impl Scene {
@@ -153,7 +173,7 @@ impl Scene {
             bg: Spring::new(0.0, 140.0, 11.0), sk: Spring::quick(0.0), hlp: Spring::new(0.0, 200.0, 10.0), bng: Spring::new(0.0, 260.0, 9.0),
             chp: Spring::over(0.0, 0.26), sb: Spring::over(1.0, 0.52), bm: Spring::over(1.0, 0.7), easyk: Spring::lively(0.0), xh: Spring::quick(0.0),
             pill: Spring::calm(0.0), t_got: -1.0, t_gold: -1.0, t_power: -1.0, t_boom: -1.0, em: (0..16).map(|i| Emitter::new(i * 7 + 3)).collect(),
-            hot: None, pressed: None, song: String::new(), song_t: 9.0,
+            hot: None, pressed: None, song: String::new(), song_t: 9.0, bare: false, touch: false, held: [false; 4], knob: 0.0, fps: None,
         }
     }
 
@@ -233,11 +253,13 @@ impl Scene {
     // ── the shape of the window, and the colours of the world ──
     pub fn k(&self, w: f32, h: f32, g: &Game) -> K {
         let th = self.theme;
-        let (top, bot) = (54.0, 30.0);
-        let cs = ((w - 28.0) / 18.0).min((h - top - bot - 12.0) / 10.0).floor().max(10.0); // a tile
+        // (a page: the view is as big as fits; under it, the keys, unless fingers play)
+        let (top, bot, spare) = if !self.bare { (54.0, 30.0, (28.0, 12.0)) } else if self.touch { (0.0, 0.0, (0.0, 0.0)) } else { (0.0, 30.0, (16.0, 12.0)) };
+        let cs = ((w - spare.0) / 18.0).min((h - top - bot - spare.1) / 10.0).floor().max(10.0); // a tile
         let u = cs / 48.0;
         let fx0 = (w / 2.0 - 9.0 * cs).round(); // the view
-        let fy0 = (top + (h - top - bot - 10.0 * cs) / 2.0).round();
+        // (held upright, a phone has the view at its top and the thumbs under it)
+        let fy0 = if self.touch && h > w { 0.0 } else { (top + (h - top - bot - 10.0 * cs) / 2.0).round() };
         let nt = self.nt.x;
         let bi = [0.0, self.bi[1].x, self.bi[2].x, self.bi[3].x, self.bi[4].x, self.bi[5].x];
         let time = self.time;
@@ -275,14 +297,25 @@ impl Scene {
         }
     }
 
+    /// How big one pixel of the button is where a finger presses it: 1.3 of the page's, or the next whole number of the view's pixels.
+    /// (But never wider than the card it is on has room for.)
+    fn go_dot(dot: f32, cs: f32) -> f32 {
+        let most = (cs * 7.0 / 104.0 / dot).floor().max(1.0);
+        dot * (1.3 / dot).ceil().clamp(1.0, most)
+    }
+
     /// What is under the pointer.
     pub fn zone_at(&self, x: f32, y: f32, w: f32, h: f32, g: &Game) -> Option<Zone> {
         let k = self.k(w, h, g);
         let (cs, u) = (k.cs, k.u);
         let (ccx, ccy) = (k.fx0 + k.fw / 2.0, k.fy0 + 4.6 * cs);
         let inside = |cx: f32, cy: f32, bw: f32, bh: f32| (x - cx).abs() <= bw / 2.0 && (y - cy).abs() <= bh / 2.0;
-        if inside(w - 30.0, k.top / 2.0 + 1.0, 34.0, 34.0) {
+        if !self.bare && inside(w - 30.0, k.top / 2.0 + 1.0, 34.0, 34.0) {
             return Some(Zone::Close);
+        }
+        let gd = Self::go_dot(cs / TILE_PX, cs);
+        if g.state != PLAY && self.touch && inside(ccx, ccy + 0.12 * cs, 104.0 * gd + 24.0, 26.0 * gd + 14.0) {
+            return Some(Zone::Go);
         }
         if g.state != PLAY && inside(ccx, ccy - 0.05 * cs, 136.0 * u, 32.0 * u) {
             return Some(Zone::Go);
@@ -293,8 +326,51 @@ impl Scene {
         if g.state == PLAY && g.p.shark > 0.0 && x >= k.fx0 && x < k.fx0 + k.fw && y >= k.fy0 && y < k.fy0 + k.fh {
             return Some(Zone::View);
         }
-        if y < k.top {
+        if !self.bare && y < k.top {
             return Some(Zone::Move);
+        }
+        None
+    }
+
+    /// Where what a finger presses is drawn: the middle of the stick (at rest), (the same), of jump, bite, the pause and the sound, and how
+    /// big one pixel of them is. The stick stays where it is: its plate is 60 pixels across, as jump and bite are, and its knob leans 15 either way;
+    /// the two small ones are 28.
+    pub fn pads(&self, w: f32, h: f32, k: &K) -> ([(f32, f32); 6], f32) {
+        // (as big as the view's pixels, or where those are small, a phone held upright, a whole number of times as big: a thumb is as wide as it is)
+        let dot = k.cs / TILE_PX;
+        // (the same size under a thumb on every page, however big the view on it came out: not a whole number of the view's pixels)
+        let d = 1.05 + 0.0 * dot;
+        let m = 10.0 * d;
+        let y = h - m - 30.0 * d;
+        let (lx, jx) = (m + 30.0 * d, w - m - 30.0 * d);
+        // the small ones: beside the view where there is room, or else under it, or else in its corner, under the fish
+        let sy = if k.fx0 >= 36.0 * d { m + 14.0 * d } else if h - (k.fy0 + k.fh) >= 120.0 * d { k.fy0 + k.fh + m + 14.0 * d } else { k.fy0 + 1.45 * k.cs };
+        let sx = w - m - 14.0 * d;
+        ([(lx, y), (lx, y), (jx, y), (jx - 68.0 * d, y - 14.0 * d), (sx, sy), (sx - 34.0 * d, sy)], d)
+    }
+
+    /// What a finger at (x, y) presses. The stick is the whole left of the page, and jump the whole right of it: a thumb need not look.
+    pub fn pad_at(&self, x: f32, y: f32, w: f32, h: f32, g: &Game) -> Option<Pad> {
+        let k = self.k(w, h, g);
+        let (at, d) = self.pads(w, h, &k);
+        let near = |i: usize, r: f32| (x - at[i].0).hypot(y - at[i].1) <= r * d;
+        if near(5, 19.0) {
+            return Some(Pad::Sound);
+        }
+        if g.state != PLAY {
+            return None;
+        }
+        if near(4, 19.0) {
+            return Some(Pad::Pause);
+        }
+        if g.p.shark > 0.0 && near(3, 36.0) {
+            return Some(Pad::Bite);
+        }
+        if x < w * 0.4 {
+            return Some(Pad::Stick);
+        }
+        if x > w * 0.6 {
+            return Some(Pad::Jump);
         }
         None
     }
@@ -307,18 +383,21 @@ impl Scene {
 
         // ── the window ──
         let col = mix(mix(tint, BLACK, 0.7), ink, 0.3);
-        c.rect(0.0, 0.0, w, h, wc, col);
+        let (bare, touch) = (self.bare, self.touch);
+        c.rect(0.0, 0.0, w, h, if bare { 0.0 } else { wc }, col);
 
         // ── the top: its name, and the cross ──
-        c.text("PEEK RUN", 22.0, top / 2.0 + 2.0, t(15.0, 800, 0.0, ink.o(0.85)));
-        if g.muted {
-            c.text("sound off", w - 58.0, top / 2.0 + 2.0, t(11.0, 600, 1.0, faint));
+        if !bare {
+            c.text("PEEK RUN", 22.0, top / 2.0 + 2.0, t(15.0, 800, 0.0, ink.o(0.85)));
+            if g.muted {
+                c.text("sound off", w - 58.0, top / 2.0 + 2.0, t(11.0, 600, 1.0, faint));
+            }
+            let xh = self.xh.x.clamp(0.0, 1.0);
+            let (xx, xy) = (w - 30.0, top / 2.0 + 1.0);
+            c.rectc(xx, xy, 30.0, 30.0, 15.0, th.alert.o(0.85 * xh));
+            c.line(xx - 5.0, xy - 5.0, xx + 5.0, xy + 5.0, 2.0, mix(ink, WHITE, xh));
+            c.line(xx + 5.0, xy - 5.0, xx - 5.0, xy + 5.0, 2.0, mix(ink, WHITE, xh));
         }
-        let xh = self.xh.x.clamp(0.0, 1.0);
-        let (xx, xy) = (w - 30.0, top / 2.0 + 1.0);
-        c.rectc(xx, xy, 30.0, 30.0, 15.0, th.alert.o(0.85 * xh));
-        c.line(xx - 5.0, xy - 5.0, xx + 5.0, xy + 5.0, 2.0, mix(ink, WHITE, xh));
-        c.line(xx + 5.0, xy - 5.0, xx - 5.0, xy + 5.0, 2.0, mix(ink, WHITE, xh));
 
         // ── the view ──
         c.rect(fx0 - 7.0, fy0 - 7.0 + jy, fw + 14.0, fh + 14.0, pr + 5.0, deep.o(0.3));
@@ -377,14 +456,15 @@ impl Scene {
         if shark {
             pic(c, fx0 + 0.62 * cs, fy0 + (1.31 + 0.46 * hbk) * cs, [140.0, 2180.0, 16.0, 16.0]);
             bar(c, hbk, g.sharkt(), hex(0x6fb7e8));
-            c.text("X or click  bite", fx0 + 2.6 * cs, fy0 + (1.31 + 0.46 * hbk) * cs, TextOpts { outline: Some((2.5 * u, dark)), ..t(12.0 * u, 800, 0.0, WHITE) });
+            c.text(if touch { "tap  bite" } else { "X or click  bite" }, fx0 + 2.6 * cs, fy0 + (1.31 + 0.46 * hbk) * cs, TextOpts { outline: Some((2.5 * u, dark)), ..t(12.0 * u, 800, 0.0, WHITE) });
         }
         c.text(&format!("{} m", g.dist()), fx0 + fw / 2.0, fy0 + 0.6 * cs, TextOpts { outline: Some((3.0 * u, dark)), ..t(17.0 * u, 800, 0.5, WHITE) });
 
         //  the song that has just started, at the foot of the view: it shows a while and goes
         if self.song_t < 4.5 && !self.song.is_empty() {
             let o = (self.song_t * 4.0).clamp(0.0, 1.0) * ((4.5 - self.song_t) * 2.0).clamp(0.0, 1.0);
-            let (nx, ny) = (fx0 + 0.5 * cs, fy0 + fh - 0.5 * cs);
+            // (clear of what the thumbs press)
+            let (nx, ny) = (fx0 + if touch { 6.4 } else { 0.5 } * cs, fy0 + fh - 0.5 * cs);
             c.push_alpha(o);
             // (a note: the typeface has none)
             let q = 13.0 * u;
@@ -449,13 +529,25 @@ impl Scene {
                 pic(c, ccx - 119.0 * u, ccy - 0.78 * cs - jy, [28.0 * if on < 0.33 { 0.0 } else if on < 0.66 { 1.0 } else { 2.0 }, 2196.0, 28.0, 16.0]);
             }
             //  the button, and the key that does the same under it
-            pic(c, ccx, ccy - 0.05 * cs - jy, [if self.hot == Some(Zone::Go) || self.pressed == Some(Zone::Go) { 104.0 } else { 0.0 }, 2212.0, 104.0, 26.0]);
-            c.text(pk(state as usize, ["Play", "", "Go on", "Play again"]), ccx, ccy - 0.05 * cs, t(16.0 * u, 600, 0.5, mint));
-            c.text("or press Enter", ccx, ccy + 0.55 * cs, t(11.0 * u, 400, 0.5, WHITE.o(0.6)));
+            //  (for a finger it is drawn as big as a finger needs, whatever size the rest is: its pixels a whole number of the view's)
+            let lit = if self.hot == Some(Zone::Go) || self.pressed == Some(Zone::Go) { 104.0 } else { 0.0 };
+            if touch {
+                let gd = Self::go_dot(dot, cs);
+                let (sw, sh) = (crate::atlas::SHEET_W, crate::atlas::SHEET_H);
+                let (x, y) = (((ccx - 52.0 * gd) / dot).round() * dot, ((ccy + 0.12 * cs - 13.0 * gd) / dot).round() * dot);
+                c.image(x, y, 104.0 * gd, 26.0 * gd, [lit / sw, 2212.0 / sh, (lit + 104.0) / sw, 2238.0 / sh], 1.0);
+                c.text(pk(state as usize, ["Play", "", "Go on", "Play again"]), ccx, ccy + 0.12 * cs, t((13.0 * gd).max(16.0 * u), 600, 0.5, mint));
+            } else {
+                pic(c, ccx, ccy - 0.05 * cs - jy, [lit, 2212.0, 104.0, 26.0]);
+                c.text(pk(state as usize, ["Play", "", "Go on", "Play again"]), ccx, ccy - 0.05 * cs, t(16.0 * u, 600, 0.5, mint));
+            }
+            if !touch {
+                c.text("or press Enter", ccx, ccy + 0.55 * cs, t(11.0 * u, 400, 0.5, WHITE.o(0.6)));
+            }
             //  the keys
             for r in 0..4 {
                 let y = ccy + (1.2 + r as f32 * 0.5) * cs;
-                c.text(pk(r, ["← →", "Space", "hold it", "X or click"]), ccx - 0.5 * cs, y, t(12.5 * u, 800, 1.0, k.wtx));
+                c.text(pk(r, if touch { ["the stick", "the arrow", "hold it", "the jaws"] } else { ["← →", "Space", "hold it", "X or click"] }), ccx - 0.5 * cs, y, t(12.5 * u, 800, 1.0, k.wtx));
                 c.text(pk(r, ["run", "jump: over a critter, or onto it", "to jump higher", "bite, once she is a shark"]), ccx - 0.2 * cs, y, t(12.5 * u, 500, 0.0, k.wtx.o(0.82)));
             }
             c.pop();
@@ -470,12 +562,42 @@ impl Scene {
         c.rect_stroke(fx0 - 1.0, fy0 - 1.0 + jy, fw + 2.0, fh + 2.0, pr + 1.0, 1.2, ink.o(0.22));
 
         //  the other keys, as the launcher writes its own: each key in ink, what it does in the faint colour, a dot between them
-        let keys = [("P", "pause"), ("R", "start over"), ("M", "sound"), ("Q", "close")];
+        if let Some(f) = &self.fps {
+            // (in the middle, clear of the thumbs, on a dark strip: it is to be read off a phone)
+            c.rect(w / 2.0 - 150.0, h * 0.3 - 12.0, 300.0, 58.0, 6.0, BLACK.o(0.7));
+            for (i, line) in f.lines().enumerate() {
+                c.text(line, w / 2.0, h * 0.3 + i as f32 * 17.0, t(13.0, 700, 0.5, WHITE));
+            }
+        }
+        if touch {
+            let (at, d) = self.pads(w, h, &k);
+            let (sw, sh) = (crate::atlas::SHEET_W, crate::atlas::SHEET_H);
+            // a piece of the sheet, `pw` by `ph` of its pixels, its middle at (cx, cy)
+            let mut piece = |cx: f32, cy: f32, sx: f32, sy: f32, pw: f32, ph: f32| {
+                let (x, y) = (((cx - pw * d / 2.0) / dot).round() * dot, ((cy - ph * d / 2.0) / dot).round() * dot);
+                c.image(x, y, pw * d, ph * d, [sx / sw, sy / sh, (sx + pw) / sw, (sy + ph) / sh], 1.0);
+            };
+            if playing {
+                // the stick: its plate, and the knob as far over as the thumb has pushed
+                let (bx, by) = at[0];
+                piece(bx, by, 0.0, 2382.0, 60.0, 60.0);
+                piece(bx + self.knob.clamp(-1.0, 1.0) * 15.0 * d, by, if self.held[0] { 60.0 } else { 0.0 }, 2442.0, 60.0, 60.0);
+                for i in 2..4 {
+                    if i < 3 || g.p.shark > 0.0 {
+                        piece(at[i].0, at[i].1, i as f32 * 60.0, if self.held[i] { 2442.0 } else { 2382.0 }, 60.0, 60.0);
+                    }
+                }
+                piece(at[4].0, at[4].1, 0.0, 2502.0, 28.0, 28.0);
+            }
+            piece(at[5].0, at[5].1, if g.muted { 56.0 } else { 28.0 }, 2502.0, 28.0, 28.0);
+            return;
+        }
+        let keys: &[(&str, &str)] = if bare { &[("P", "pause"), ("R", "start over"), ("M", "sound")] } else { &[("P", "pause"), ("R", "start over"), ("M", "sound"), ("Q", "close")] };
         let (gap, inner) = (12.0, 5.0);
         let dotw = c.text_width("·", 12.0, 400);
         let mut total = 0.0;
         let mut widths = Vec::new();
-        for (a, b) in keys {
+        for &(a, b) in keys {
             let (wa, wb) = (c.text_width(a, 11.5, 700), c.text_width(b, 11.5, 400));
             widths.push((wa, wb));
             total += wa + inner + wb;
@@ -483,7 +605,7 @@ impl Scene {
         total += (keys.len() - 1) as f32 * (dotw + 2.0 * gap);
         let mut x = w / 2.0 - total / 2.0;
         let y = h - bot / 2.0 - 3.0;
-        for (i, (a, b)) in keys.into_iter().enumerate() {
+        for (i, &(a, b)) in keys.iter().enumerate() {
             if i > 0 {
                 c.text("·", x, y, t(12.0, 400, 0.0, faint.o(0.7)));
                 x += dotw + gap;

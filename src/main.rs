@@ -12,6 +12,10 @@
 //!   peekrun --shot FILE [--at S] [--size WxH]   a test's: a picture of the game after S seconds, drawn off the screen, with no window and no sound
 //!   peekrun --bench [N]                         a test's: how long N frames take to make ready
 //!   $PEEK_DEMO=0..9, $PEEK_LAND=0..5            a test's: the game plays itself, in that land (see game.rs)
+//!
+//! It runs in a browser too (web/build.sh makes the page): the page is its window, what it keeps is the browser's, each song is fetched
+//! when it is first wanted, and where fingers play, what they press is drawn over the view. There the tests are in the page's address:
+//! ?demo=0..9&land=0..5, ?touch to show what fingers press without one, ?fps to write how fast it is drawn, ?quiet for no sound at all.
 
 mod audio;
 mod canvas;
@@ -26,17 +30,23 @@ mod world;
 
 use game::{Ev, Game, Hands, Pad};
 use scene::{Scene, Zone};
-use std::collections::HashSet;
-use std::path::PathBuf;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalSize, PhysicalPosition};
-use winit::event::{ElementState, MouseButton, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::dpi::PhysicalPosition;
+use winit::event::{ElementState, MouseButton, TouchPhase, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, NamedKey};
 use winit::window::{CursorIcon, ResizeDirection, Window, WindowId};
 
+const WEB: bool = cfg!(target_arch = "wasm32");
+
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::PathBuf;
+#[cfg(not(target_arch = "wasm32"))]
 fn data_dir(app: &str) -> PathBuf {
     let base = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share"));
     base.join(app)
@@ -48,21 +58,52 @@ struct Saved {
     easy: bool,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn kept() -> Option<String> {
+    std::fs::read_to_string(data_dir("peekrun").join("peekrun.json")).ok()
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn keep(text: &str) {
+    let dir = data_dir("peekrun");
+    let _ = std::fs::create_dir_all(&dir);
+    let tmp = dir.join("peekrun.json.new");
+    if std::fs::write(&tmp, text).is_ok() {
+        let _ = std::fs::rename(tmp, dir.join("peekrun.json"));
+    }
+}
+/// (In a browser: the browser keeps it for the page.)
+#[cfg(target_arch = "wasm32")]
+fn kept() -> Option<String> {
+    web_sys::window()?.local_storage().ok()??.get_item("peekrun").ok()?
+}
+#[cfg(target_arch = "wasm32")]
+fn keep(text: &str) {
+    if let Some(Ok(Some(st))) = web_sys::window().map(|w| w.local_storage()) {
+        let _ = st.set_item("peekrun", text);
+    }
+}
+
+/// A test's, said from outside: an environment variable, or in a browser a part of the page's address (?demo=3&land=2).
+#[cfg(not(target_arch = "wasm32"))]
+fn said(name: &str) -> Option<String> {
+    std::env::var(format!("PEEK_{}", name.to_uppercase())).ok()
+}
+#[cfg(target_arch = "wasm32")]
+fn said(name: &str) -> Option<String> {
+    let q = web_sys::window()?.location().search().ok()?;
+    q.trim_start_matches('?').split('&').find_map(|kv| {
+        let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
+        (k == name).then(|| v.to_owned())
+    })
+}
+
 fn load() -> Saved {
-    let read = |p: PathBuf| std::fs::read_to_string(p).ok().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
-    let v = read(data_dir("peekrun").join("peekrun.json"));
-    let Some(v) = v else { return Saved { best: 0, easy: false } };
+    let Some(v) = kept().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()) else { return Saved { best: 0, easy: false } };
     Saved { best: v["best"].as_f64().unwrap_or(0.0) as i32, easy: v["easy"].as_bool().unwrap_or(false) }
 }
 
 fn save(g: &Game) {
-    let dir = data_dir("peekrun");
-    let _ = std::fs::create_dir_all(&dir);
-    let v = serde_json::json!({ "best": g.best, "easy": g.easy });
-    let tmp = dir.join("peekrun.json.new");
-    if std::fs::write(&tmp, serde_json::to_string_pretty(&v).unwrap_or_default()).is_ok() {
-        let _ = std::fs::rename(tmp, dir.join("peekrun.json"));
-    }
+    keep(&serde_json::to_string_pretty(&serde_json::json!({ "best": g.best, "easy": g.easy })).unwrap_or_default());
 }
 
 /// The game and all that goes with it, whatever it is shown on.
@@ -72,19 +113,24 @@ struct Play {
     audio: audio::Audio,
     canvas: canvas::Canvas,
     quit: bool,
+    /// (?fps) The longest the sound has taken in a frame, since it was last asked.
+    sound_took: f32,
 }
 
 impl Play {
     fn new(sound: bool) -> Play {
-        let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(7);
+        let seed = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(7);
         let mut game = Game::new(if sound { seed } else { 0x9e3779b97f4a7c15 });
         let scene = Scene::new();
         let saved = load();
         game.best = saved.best;
         game.easy = saved.easy;
-        let mut play = Play { game, scene, audio: audio::Audio::new(sound), canvas: canvas::Canvas::new(), quit: false };
-        if let Some(v) = std::env::var("PEEK_DEMO").ok().and_then(|v| v.trim().chars().next()).filter(|c| c.is_ascii_digit()) {
-            play.game.demo(v);
+        let mut play = Play { game, scene, audio: audio::Audio::new(sound), canvas: canvas::Canvas::new(), quit: false, sound_took: 0.0 };
+        play.scene.bare = WEB;
+        play.scene.touch = WEB && said("touch").is_some();
+        play.scene.fps = said("fps").map(|_| String::new());
+        if let Some(v) = said("demo").and_then(|v| v.trim().chars().next()).filter(|c| c.is_ascii_digit()) {
+            play.game.demo(v, said("land").and_then(|l| l.trim().parse().ok()));
             play.audio.muted = true;
         }
         play.audio.sync(0, true);
@@ -108,7 +154,8 @@ impl Play {
                         save(&self.game)
                     }
                 }
-                Ev::Bye => self.quit = true,
+                // (a page is closed by its browser, not by Q)
+                Ev::Bye => self.quit = !WEB,
                 e => self.scene.on(e),
             }
         }
@@ -124,7 +171,9 @@ impl Play {
     }
 
     fn frame(&mut self, dt: f32, hands: &Hands) {
+        let t = Instant::now();
         self.audio.tick(dt);
+        self.sound_took = self.sound_took.max(t.elapsed().as_secs_f32());
         self.game.frame(dt, hands);
         self.events();
         self.scene.update(dt, &self.game);
@@ -136,9 +185,11 @@ impl Play {
     }
 }
 
-fn card(instance: &wgpu::Instance, surface: Option<&wgpu::Surface>) -> Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue), String> {
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { compatible_surface: surface, power_preference: wgpu::PowerPreference::None, force_fallback_adapter: false, ..Default::default() })).map_err(|e| format!("no graphics card to draw with: {e}"))?;
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()), ..Default::default() })).map_err(|e| format!("the graphics card gave no device: {e}"))?;
+async fn card(instance: &wgpu::Instance, surface: Option<&wgpu::Surface<'_>>) -> Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue), String> {
+    let adapter = instance.request_adapter(&wgpu::RequestAdapterOptions { compatible_surface: surface, power_preference: wgpu::PowerPreference::None, force_fallback_adapter: false, ..Default::default() }).await.map_err(|e| format!("no graphics card to draw with: {e}"))?;
+    // (a browser without WebGPU draws with WebGL, which can do less: what is asked of it is no more than that)
+    let least = if WEB { wgpu::Limits::downlevel_webgl2_defaults() } else { wgpu::Limits::downlevel_defaults() };
+    let (device, queue) = adapter.request_device(&wgpu::DeviceDescriptor { required_limits: least.using_resolution(adapter.limits()), ..Default::default() }).await.map_err(|e| format!("the graphics card gave no device: {e}"))?;
     Ok((adapter, device, queue))
 }
 
@@ -147,12 +198,62 @@ struct Shown {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     gfx: gfx::Gfx,
+    /// What it is drawn with (a test's, shown with ?fps).
+    drawn_with: String,
+}
+
+/// How many pixels the window is drawn at. As many as it has; but a page on a phone, with three real pixels to each of its own, is drawn
+/// at two and shown bigger: the view is pixel graphics, which lose nothing by it, and it is less than half the work.
+fn drawn(window: &Window, size: winit::dpi::PhysicalSize<u32>) -> (u32, u32) {
+    let k = if WEB { (2.0 / window.scale_factor()).min(1.0) } else { 1.0 };
+    (((size.width as f64 * k).round() as u32).max(1), ((size.height as f64 * k).round() as u32).max(1))
+}
+
+/// What the window is drawn on, made ready. (A browser cannot be waited on: there it comes later, see `resumed`.)
+async fn make(window: Arc<Window>, desc: wgpu::InstanceDescriptor) -> Result<Shown, String> {
+    let instance = wgpu::util::new_instance_with_webgpu_detection(desc).await;
+    let surface = instance.create_surface(window.clone()).map_err(|e| format!("nothing to draw the window on: {e}"))?;
+    let (adapter, device, queue) = card(&instance, Some(&surface)).await?;
+    let caps = surface.get_capabilities(&adapter);
+    // colours are blended as they are written (not as light): not a format that turns them to light and back
+    // (eight bits a colour, plain: a deeper format is shown as light, which washes everything out)
+    // (a browser says which of the two it would rather have, first: the other costs it a copy of every frame)
+    let plain = [wgpu::TextureFormat::Bgra8Unorm, wgpu::TextureFormat::Rgba8Unorm];
+    let format = caps.formats.iter().copied().find(|f| WEB && plain.contains(f)).or(plain.into_iter().find(|f| caps.formats.contains(f))).or(caps.formats.iter().copied().find(|f| !f.is_srgb())).or(caps.formats.first().copied()).ok_or("the window can be drawn on in no format")?;
+    let wanted = if WEB { [wgpu::CompositeAlphaMode::Opaque, wgpu::CompositeAlphaMode::PreMultiplied] } else { [wgpu::CompositeAlphaMode::PreMultiplied, wgpu::CompositeAlphaMode::Opaque] };
+    let alpha = wanted.into_iter().find(|a| caps.alpha_modes.contains(a)).unwrap_or(caps.alpha_modes[0]);
+    // the newest frame, never a wait for the screen: winit asks for frames as the screen takes them
+    let present_mode = [wgpu::PresentMode::Mailbox, wgpu::PresentMode::Fifo].into_iter().find(|m| caps.present_modes.contains(m)).unwrap_or(wgpu::PresentMode::Fifo);
+    let (width, height) = drawn(&window, window.inner_size());
+    let config = wgpu::SurfaceConfiguration { usage: wgpu::TextureUsages::RENDER_ATTACHMENT, format, width, height, present_mode, desired_maximum_frame_latency: 2, alpha_mode: alpha, view_formats: vec![], color_space: wgpu::SurfaceColorSpace::Srgb };
+    surface.configure(&device, &config);
+    // (a phone's pixels are too small to see the edges of: one sample each is enough there, and a quarter of the work)
+    let samples = if WEB && window.scale_factor() >= 2.0 { 1 } else { 4 };
+    let drawn_with = format!("{:?}", adapter.get_info().backend);
+    Ok(Shown { window, surface, config, gfx: gfx::Gfx::new(device, queue, format, samples), drawn_with })
 }
 
 struct App {
     play: Play,
     shown: Option<Shown>,
+    /// The window is being made ready (a browser's is, for a moment): it is put here when it is, and the loop is woken.
+    making: Rc<RefCell<Option<Result<Shown, String>>>>,
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    wake: EventLoopProxy<()>,
+    asked: bool,
     held: HashSet<String>,
+    /// The fingers on it, and where each is.
+    fingers: HashMap<u64, (f32, f32)>,
+    /// The finger on the stick.
+    stick: Option<u64>,
+    /// How long the last frames each took (?fps).
+    times: Vec<f32>,
+    /// And how long the game's own work in each took: what is left of a long frame is the browser's.
+    work: Vec<f32>,
+    card_took: f32,
+    /// (In a browser.) How far apart the last frames were called for, and how much time the steps taken have not yet covered.
+    recent: Vec<f32>,
+    debt: f32,
     pads: Option<gilrs::Gilrs>,
     pointer: (f32, f32),
     last: Instant,
@@ -164,6 +265,36 @@ impl App {
     fn hands(&mut self) -> Hands {
         let h = |k: &str| self.held.contains(k);
         let mut hands = Hands { left: h("Left") || h("a"), right: h("Right") || h("d"), jump: h("space") || h("Up") || h("w") || h("z"), high: h("space") || h("Up") || h("w"), pad: None };
+        // what the fingers hold. The stick stays where it is: a thumb to one side of its middle pushes it that way
+        let (w, hh, _) = self.size();
+        let (at, d) = self.play.scene.pads(w, hh, &self.play.scene.k(w, hh, &self.play.game));
+        let mut on = [false; 4];
+        let mut knob = 0.0;
+        if let Some(id) = self.stick {
+            match self.fingers.get(&id) {
+                Some(&(x, _)) if self.play.game.state == game::PLAY => {
+                    knob = ((x - at[0].0) / (15.0 * d)).clamp(-1.0, 1.0);
+                    on[0] = true;
+                    hands.left |= knob < -0.4;
+                    hands.right |= knob > 0.4;
+                }
+                _ => self.stick = None,
+            }
+        }
+        self.play.scene.knob = knob;
+        for (id, &(x, y)) in self.fingers.iter() {
+            if self.stick == Some(*id) {
+                continue;
+            }
+            match self.play.scene.pad_at(x, y, w, hh, &self.play.game) {
+                Some(scene::Pad::Jump) => on[2] = true,
+                Some(scene::Pad::Bite) => on[3] = true,
+                _ => {}
+            }
+        }
+        self.play.scene.held = on;
+        hands.jump |= on[2];
+        hands.high |= on[2];
         if let Some(g) = self.pads.as_mut() {
             while g.next_event().is_some() {}
             if let Some((_, p)) = g.gamepads().next() {
@@ -194,14 +325,78 @@ impl App {
 
     fn size(&self) -> (f32, f32, f32) {
         let Some(s) = &self.shown else { return (920.0, 584.0, 1.0) };
+        // (a page: as big as the canvas is on it, whatever it is drawn at; a browser's own word for how many real pixels that is can be wrong)
+        #[cfg(target_arch = "wasm32")]
+        {
+            use winit::platform::web::WindowExtWebSys;
+            if let Some(c) = s.window.canvas().filter(|c| c.client_width() > 0 && c.client_height() > 0) {
+                let (w, h) = (c.client_width() as f32, c.client_height() as f32);
+                return (w, h, s.config.width as f32 / w);
+            }
+        }
         let scale = s.window.scale_factor() as f32;
         (s.config.width as f32 / scale, s.config.height as f32 / scale, scale)
     }
 
+    /// How many of the pixels the pointer is told in are one of the window's own.
+    fn told(&self) -> f32 {
+        self.shown.as_ref().map_or(1.0, |s| s.window.scale_factor() as f32)
+    }
+
     fn redraw(&mut self) {
         let now = Instant::now();
-        let dt = (now - self.last).as_secs_f32().min(0.05);
+        let real = (now - self.last).as_secs_f32();
         self.last = now;
+        // A browser calls for a frame a little early or late (a phone, now and then a whole frame late and then the next one at once),
+        // but shows each for the same time: a step as long as the calls were apart would move her unevenly, a jump and then a stop.
+        // So the step is the screen's own frame, as the calls of the last half second have it, every time; the time that leaves
+        // over is kept, and made up only when it comes to more than a frame and a half (frames really were missed).
+        let dt = if WEB {
+            self.recent.push(real);
+            if self.recent.len() > 31 {
+                self.recent.remove(0);
+            }
+            let mut sorted = self.recent.clone();
+            sorted.sort_by(|a, b| a.total_cmp(b));
+            let usual = sorted[sorted.len() / 2];
+            match [1.0 / 120.0, 1.0 / 90.0, 1.0 / 60.0, 1.0 / 30.0].into_iter().find(|f| (usual - f).abs() < f * 0.22) {
+                Some(step) if real < 0.25 => {
+                    self.debt += real;
+                    let mut dt = step;
+                    while self.debt - dt > step * 1.5 {
+                        dt += step;
+                    }
+                    self.debt = (self.debt - dt).max(-step);
+                    dt
+                }
+                _ => {
+                    self.debt = 0.0;
+                    real
+                }
+            }
+        } else {
+            real
+        }
+        .min(0.05);
+        // (a test's, ?fps: how many frames a second, the longest of the last sixty, and what draws them)
+        if self.play.scene.fps.is_some() {
+            self.times.push(real);
+            if self.times.len() >= 60 {
+                let (sum, worst) = (self.times.iter().sum::<f32>(), self.times.iter().cloned().fold(0.0, f32::max));
+                let (with, px) = self.shown.as_ref().map_or((String::new(), (0, 0)), |s| (s.drawn_with.clone(), (s.config.width, s.config.height)));
+                let own = self.work.iter().cloned().fold(0.0, f32::max);
+                let long = self.times.iter().filter(|t| **t > 0.025).count();
+                let short = self.times.iter().filter(|t| **t < 0.009).count();
+                let sound = std::mem::take(&mut self.play.sound_took);
+                let card = std::mem::take(&mut self.card_took);
+                let text = format!("{:.0} fps   worst {:.0} ms   {long} long {short} short\ngame {:.0} ms   sound {:.0} ms   card {:.0} ms\n{with} {}x{} {} {}", 60.0 / sum, worst * 1000.0, own * 1000.0, sound * 1000.0, card * 1000.0, px.0, px.1, self.play.audio.how(), heard_how());
+                if self.play.scene.fps.is_some() {
+                    self.play.scene.fps = Some(text);
+                }
+                self.times.clear();
+                self.work.clear();
+            }
+        }
         let hands = self.hands();
         self.play.frame(dt, &hands);
         let (w, h, scale) = self.size();
@@ -215,15 +410,67 @@ impl App {
             }
             _ => return,
         };
+        let t = Instant::now();
         let view = frame.texture.create_view(&Default::default());
         s.gfx.render(&self.play.canvas, &view, s.config.width, s.config.height, self.play.scene.time, scale);
         s.window.pre_present_notify();
         s.gfx.queue.present(frame);
+        self.card_took = self.card_took.max(t.elapsed().as_secs_f32());
+        self.work.push(now.elapsed().as_secs_f32());
+    }
+
+    /// A browser lets a page be heard only once it has been pressed: this is that moment.
+    fn heard(&mut self) {
+        if self.play.audio.wake() && !self.play.game.muted {
+            self.play.audio.sync(self.play.land(), true);
+            self.play.events();
+        }
+    }
+
+    /// The window is ready, or could not be made.
+    fn made(&mut self, el: &ActiveEventLoop) {
+        match self.making.borrow_mut().take() {
+            Some(Ok(s)) => {
+                #[cfg(target_arch = "wasm32")]
+                note(None);
+                s.window.request_redraw();
+                self.shown = Some(s);
+                self.last = Instant::now();
+            }
+            Some(Err(e)) => {
+                self.failed = Some(e);
+                el.exit();
+            }
+            None => {}
+        }
+    }
+
+    /// A finger came down.
+    fn finger(&mut self, id: u64, x: f32, y: f32, el: &ActiveEventLoop) {
+        let (w, h, _) = self.size();
+        self.play.scene.touch = true;
+        self.play.scene.hot = None;
+        match self.play.scene.pad_at(x, y, w, h, &self.play.game) {
+            Some(scene::Pad::Sound) => self.play.game.key_down("m"),
+            Some(scene::Pad::Pause) => self.play.game.pause(),
+            Some(scene::Pad::Bite) => self.play.game.bite(),
+            Some(scene::Pad::Jump) => self.play.game.key_down("space"),
+            Some(scene::Pad::Stick) => {
+                if self.stick.is_none() {
+                    self.stick = Some(id);
+                }
+            }
+            None => {
+                self.pointer = (x, y);
+                self.press(el);
+            }
+        }
+        self.play.events();
     }
 
     fn press(&mut self, el: &ActiveEventLoop) {
         let (w, h, _) = self.size();
-        if let (Some(dir), Some(s)) = (self.edge(w, h), &self.shown) {
+        if let (false, Some(dir), Some(s)) = (WEB, self.edge(w, h), &self.shown) {
             let _ = s.window.drag_resize_window(dir);
             return;
         }
@@ -276,11 +523,17 @@ fn key_name(k: &Key) -> Option<String> {
 
 impl ApplicationHandler for App {
     fn resumed(&mut self, el: &ActiveEventLoop) {
-        if self.shown.is_some() {
+        if self.shown.is_some() || self.asked {
             return;
         }
+        self.asked = true;
         #[allow(unused_mut)]
-        let mut attrs = Window::default_attributes().with_title("Peek Run").with_inner_size(LogicalSize::new(920.0, 584.0)).with_min_inner_size(LogicalSize::new(520.0, 344.0)).with_decorations(false).with_transparent(true);
+        let mut attrs = Window::default_attributes().with_title("Peek Run");
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use winit::dpi::LogicalSize;
+            attrs = attrs.with_inner_size(LogicalSize::new(920.0, 584.0)).with_min_inner_size(LogicalSize::new(520.0, 344.0)).with_decorations(false).with_transparent(true);
+        }
         #[cfg(all(unix, not(target_os = "macos")))]
         {
             use winit::platform::wayland::WindowAttributesExtWayland;
@@ -288,34 +541,43 @@ impl ApplicationHandler for App {
             use winit::platform::x11::WindowAttributesExtX11;
             attrs = WindowAttributesExtX11::with_name(attrs, "peekrun", "peekrun");
         }
-        let made = (|| -> Result<Shown, String> {
-            let window = Arc::new(el.create_window(attrs).map_err(|e| format!("no window: {e}"))?);
-            let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(el.owned_display_handle())));
-            let surface = instance.create_surface(window.clone()).map_err(|e| format!("nothing to draw the window on: {e}"))?;
-            let (adapter, device, queue) = card(&instance, Some(&surface))?;
-            let caps = surface.get_capabilities(&adapter);
-            // colours are blended as they are written (not as light): not a format that turns them to light and back
-            // (eight bits a colour, plain: a deeper format is shown as light, which washes everything out)
-            let format = [wgpu::TextureFormat::Bgra8Unorm, wgpu::TextureFormat::Rgba8Unorm].into_iter().find(|f| caps.formats.contains(f)).or(caps.formats.iter().copied().find(|f| !f.is_srgb())).or(caps.formats.first().copied()).ok_or("the window can be drawn on in no format")?;
-            let alpha = [wgpu::CompositeAlphaMode::PreMultiplied, wgpu::CompositeAlphaMode::Opaque].into_iter().find(|a| caps.alpha_modes.contains(a)).unwrap_or(caps.alpha_modes[0]);
-            // the newest frame, never a wait for the screen: winit asks for frames as the screen takes them
-            let present_mode = [wgpu::PresentMode::Mailbox, wgpu::PresentMode::Fifo].into_iter().find(|m| caps.present_modes.contains(m)).unwrap_or(wgpu::PresentMode::Fifo);
-            let size = window.inner_size();
-            let config = wgpu::SurfaceConfiguration { usage: wgpu::TextureUsages::RENDER_ATTACHMENT, format, width: size.width.max(1), height: size.height.max(1), present_mode, desired_maximum_frame_latency: 2, alpha_mode: alpha, view_formats: vec![], color_space: wgpu::SurfaceColorSpace::Srgb };
-            surface.configure(&device, &config);
-            Ok(Shown { window, surface, config, gfx: gfx::Gfx::new(device, queue, format) })
-        })();
-        match made {
-            Ok(s) => {
-                s.window.request_redraw();
-                self.shown = Some(s);
-                self.last = Instant::now();
-            }
-            Err(e) => {
-                self.failed = Some(e);
-                el.exit();
-            }
+        // (a page: the window is the page's canvas, as big as the page makes it)
+        #[cfg(target_arch = "wasm32")]
+        {
+            use wasm_bindgen::JsCast;
+            use winit::platform::web::WindowAttributesExtWebSys;
+            let canvas = web_sys::window().and_then(|w| w.document()).and_then(|d| d.get_element_by_id("peekrun")).and_then(|e| e.dyn_into::<web_sys::HtmlCanvasElement>().ok());
+            attrs = attrs.with_canvas(canvas).with_append(true);
         }
+        let window = match el.create_window(attrs) {
+            Ok(w) => Arc::new(w),
+            Err(e) => {
+                self.failed = Some(format!("no window: {e}"));
+                return el.exit();
+            }
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let desc = wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(el.owned_display_handle()));
+            *self.making.borrow_mut() = Some(pollster::block_on(make(window, desc)));
+            self.made(el);
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let (slot, wake) = (self.making.clone(), self.wake.clone());
+            wasm_bindgen_futures::spawn_local(async move {
+                let made = make(window, wgpu::InstanceDescriptor::new_without_display_handle()).await;
+                if let Err(e) = &made {
+                    said_wrong(e);
+                }
+                *slot.borrow_mut() = Some(made);
+                let _ = wake.send_event(());
+            });
+        }
+    }
+
+    fn user_event(&mut self, el: &ActiveEventLoop, _: ()) {
+        self.made(el);
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
@@ -323,8 +585,7 @@ impl ApplicationHandler for App {
             WindowEvent::CloseRequested => el.exit(),
             WindowEvent::Resized(size) => {
                 if let Some(s) = self.shown.as_mut() {
-                    s.config.width = size.width.max(1);
-                    s.config.height = size.height.max(1);
+                    (s.config.width, s.config.height) = drawn(&s.window, size);
                     s.surface.configure(&s.gfx.device, &s.config);
                     s.window.request_redraw();
                 }
@@ -338,10 +599,37 @@ impl ApplicationHandler for App {
             WindowEvent::Focused(on) => {
                 if !on {
                     self.held.clear();
+                    self.fingers.clear();
                     self.play.game.pause();
                 }
             }
+            WindowEvent::Occluded(true) => {
+                self.held.clear();
+                self.fingers.clear();
+                self.play.game.pause();
+            }
+            WindowEvent::Touch(t) => {
+                let scale = self.told();
+                let at = (t.location.x as f32 / scale, t.location.y as f32 / scale);
+                match t.phase {
+                    TouchPhase::Started => {
+                        self.fingers.insert(t.id, at);
+                        self.finger(t.id, at.0, at.1, el);
+                    }
+                    TouchPhase::Moved => {
+                        self.fingers.insert(t.id, at);
+                    }
+                    TouchPhase::Ended | TouchPhase::Cancelled => {
+                        self.fingers.remove(&t.id);
+                        self.play.scene.pressed = None;
+                        self.heard();
+                    }
+                }
+            }
             WindowEvent::KeyboardInput { event, .. } => {
+                if event.state == ElementState::Pressed {
+                    self.heard();
+                }
                 if let Some(name) = key_name(&event.logical_key) {
                     self.key(name, event.state == ElementState::Pressed, event.repeat);
                 }
@@ -350,7 +638,7 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
-                let (w, h, scale) = self.size();
+                let ((w, h, _), scale) = (self.size(), self.told());
                 let PhysicalPosition { x, y } = position;
                 self.pointer = (x as f32 / scale, y as f32 / scale);
                 let zone = self.play.scene.zone_at(self.pointer.0, self.pointer.1, w, h, &self.play.game);
@@ -373,6 +661,7 @@ impl ApplicationHandler for App {
                 self.pointer = (-1e4, -1e4);
             }
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
+                self.heard();
                 if state == ElementState::Pressed {
                     self.press(el);
                 } else {
@@ -385,6 +674,11 @@ impl ApplicationHandler for App {
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         let Some(s) = &self.shown else { return };
+        // (a page: the browser says when each frame is wanted)
+        if WEB {
+            s.window.request_redraw();
+            return el.set_control_flow(ControlFlow::Wait);
+        }
         // as often as the screen shows a frame while something moves (winit keeps to the screen's pace where the system says it); a paused
         // game, twenty times a second
         let hz = s.window.current_monitor().and_then(|m| m.refresh_rate_millihertz()).map_or(60.0, |m| m as f32 / 1000.0).clamp(30.0, 360.0);
@@ -398,11 +692,13 @@ impl ApplicationHandler for App {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn arg_after(args: &[String], name: &str) -> Option<String> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
 }
 
 /// A test's: the game drawn off the screen, with no window and no sound.
+#[cfg(not(target_arch = "wasm32"))]
 fn headless(args: &[String]) -> Result<(), String> {
     let (w, h) = arg_after(args, "--size").and_then(|s| s.split_once('x').and_then(|(a, b)| Some((a.parse::<u32>().ok()?, b.parse::<u32>().ok()?)))).unwrap_or((920, 584));
     let scale = arg_after(args, "--scale").and_then(|s| s.parse::<f32>().ok()).unwrap_or(1.0);
@@ -432,13 +728,52 @@ fn headless(args: &[String]) -> Result<(), String> {
     }
     play.draw(w as f32 / scale, h as f32 / scale, scale);
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-    let (_, device, queue) = card(&instance, None)?;
-    let mut gfx = gfx::Gfx::new(device, queue, wgpu::TextureFormat::Rgba8Unorm);
+    let (_, device, queue) = pollster::block_on(card(&instance, None))?;
+    let mut gfx = gfx::Gfx::new(device, queue, wgpu::TextureFormat::Rgba8Unorm, 4);
     gfx.shot(&play.canvas, w, h, play.scene.time, scale, &path)?;
     println!("peek run · {path}: {w}×{h} after {at} s ({} m run, {} fish)", play.game.dist(), play.game.fish_n);
     Ok(())
 }
 
+/// (?fps) How the page is letting itself be heard.
+#[cfg(target_arch = "wasm32")]
+fn heard_how() -> String {
+    js_sys::eval("window.peekHush ? window.peekHush() : ''").ok().and_then(|v| v.as_string()).unwrap_or_default()
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn heard_how() -> String {
+    String::new()
+}
+
+/// Something went wrong where there is nothing to print on: the browser's console has it.
+#[cfg(target_arch = "wasm32")]
+fn said_wrong(e: &str) {
+    note(Some(&format!("Peek Run could not start: {e}")));
+}
+/// The line the page shows while the game is not there yet: other words in it, or none (it goes).
+#[cfg(target_arch = "wasm32")]
+fn note(text: Option<&str>) {
+    let Some(el) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.get_element_by_id("note")) else { return };
+    match text {
+        Some(t) => el.set_text_content(Some(t)),
+        None => el.remove(),
+    }
+}
+
+fn app(el: &EventLoop<()>) -> App {
+    App { play: Play::new(!WEB || said("quiet").is_none()), shown: None, making: Rc::new(RefCell::new(None)), wake: el.create_proxy(), asked: false, held: HashSet::new(), fingers: HashMap::new(), stick: None, times: Vec::new(), work: Vec::new(), card_took: 0.0, recent: Vec::new(), debt: 0.0, pads: gilrs::Gilrs::new().ok(), pointer: (-1e4, -1e4), last: Instant::now(), next: Instant::now(), failed: None }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn main() {
+    use winit::platform::web::EventLoopExtWebSys;
+    console_error_panic_hook::set_once();
+    let el = EventLoop::new().expect("the page's own loop");
+    let app = app(&el);
+    el.spawn_app(app);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--help" || a == "-h") {
@@ -459,8 +794,7 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let play = Play::new(true);
-    let mut app = App { play, shown: None, held: HashSet::new(), pads: gilrs::Gilrs::new().ok(), pointer: (-1e4, -1e4), last: Instant::now(), next: Instant::now(), failed: None };
+    let mut app = app(&el);
     let ran = el.run_app(&mut app);
     if let Some(e) = app.failed {
         eprintln!("peek run · {e}");

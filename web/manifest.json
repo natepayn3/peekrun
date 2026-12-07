@@ -1,0 +1,14 @@
+{
+  "name": "Peek Run",
+  "short_name": "Peek Run",
+  "description": "An endless side-scroller, for fish",
+  "start_url": ".",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#4b525d",
+  "theme_color": "#4b525d",
+  "icons": [
+    { "src": "icon.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

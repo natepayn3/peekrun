@@ -1,7 +1,7 @@
 //! Where each picture of the world is in peek.png: its left, top, width and height. Written by assets/make_sprites.py; not to be edited.
 
 pub const SHEET_W: f32 = 1024.0;
-pub const SHEET_H: f32 = 2382.0;
+pub const SHEET_H: f32 = 2530.0;
 pub const SUN: [[f32; 4]; 1] = [[318.0, 2179.0, 72.0, 72.0]];
 pub const MOON: [[f32; 4]; 1] = [[392.0, 2179.0, 72.0, 72.0]];
 pub const CITY_SUN: [[f32; 4]; 1] = [[338.0, 1309.0, 150.0, 150.0]];
