@@ -1,22 +1,21 @@
 #!/usr/bin/env python3
-"""Draws peek.png, Peek's sheet of pictures for Peek Run: a pixel-art cat girl in a sailor uniform, 48 x 66 pixels a picture, each pixel SCALE across.
+"""Draws peek.png, Peek's sheet of pictures for Peek Run: a pixel-art cat girl in a sailor uniform, 48 x 66 pixels a picture, 48 x 66 pixels a picture.
 
 Five poses across (0 standing, 1 and 2 running, 3 rising, 4 falling) and ten rows down: her face as it is, happy (a fish), hurt; then as a shark
 (a shark's hood with a fin and teeth round her face, a shark's tail), and the shark biting (her mouth wide and full of teeth); then the same five
-facing left. The scene draws one with `cell: row * 5 + pose, 5, 10`. It also draws the program's icon (vitreus-peekrun.svg) from the same
+facing left. Under them, the six pictures of the shark's bite (see `bite`). It also draws the program's icon (peekrun.svg) from the same
 picture. Run it again after changing a picture:  python3 make_sprites.py [folder]  (needs Pillow; the game itself does not: both files are kept
 beside it; with a folder, they are written there instead, to look at them first).
 
 She is drawn, not typed: each part is a few shapes on the 48 x 66 grid with no smoothing (so every pixel is one of the colours below), back to
-front: tail, the hair behind her, legs, body and arms, head, face. A dark outline is put round the whole picture afterwards. The sheet is as big
-as it always was (960 x 2640) and her feet are where they were (the last row but one), so the scene does not change with her.
+front: tail, the hair behind her, legs, body and arms, head, face. A dark outline is put round the whole picture afterwards. Her feet are in the last row but one of each picture.
 """
 import math
 import os
 import sys
 from PIL import Image, ImageDraw
 
-SCALE = 4
+SCALE = 1          # (the game shows its pixels as they are)
 CW, CH = 48, 66
 C = {
     "hair": "#ffb0cc", "hair_d": "#f287ad", "hair_dd": "#d2608c", "hair_l": "#ffd2e2", "hair_ll": "#fff3f7",
@@ -583,14 +582,801 @@ def picture(pose, face="plain", shark=False):
     return p.outlined()
 
 
+#  The shark's bite: a shark's head that comes out ahead of her, opens wide and snaps shut. Six pictures, BW x BH pixels each, facing right (the
+#  game turns them round), two across, under her own rows of the sheet. Each is drawn whole on the grid, pixel by pixel as she is: nothing in the
+#  game turns or bends them. Its jaws meet at HINGE.
+BW, BH = 96, 66
+HINGE = (20, 36)
+BITE = [0, 13, 27, 40, 18, -1]        # how wide its jaws are in each (degrees; -1: shut on something, with the sparks of it)
+BITE_OUTLINE = "#1f3048"
+
+
+def bite(gape):
+    im = Image.new("RGBA", (BW, BH), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    snap = gape < 0
+    gape = max(gape, 0)
+    up, lo = -0.42 * gape, 0.58 * gape
+
+    def at(pts, deg):
+        c, s_ = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+        return [(HINGE[0] + x * c - y * s_, HINGE[1] + x * s_ + y * c) for x, y in pts]
+
+    def poly(pts, deg, c):
+        d.polygon(at(pts, deg), fill=rgb(c))
+
+    def line(pts, deg, c, w=1):
+        d.line(at(pts, deg), fill=rgb(c), width=w)
+
+    def dot(x, y, deg, c, r=0):
+        (x, y), = at([(x, y)], deg)
+        x, y = round(x), round(y)
+        d.rectangle([x - r, y - r, x + r, y + r], fill=rgb(c))
+
+    #  down its throat: dark between the jaws, and a tongue on the lower one
+    if gape > 0:
+        d.polygon(at([(-4, -2), (30, 0), (56, 1)], up) + at([(52, 3), (30, 4), (-4, 4)], lo), fill=rgb("mouth_in"))
+        d.polygon(at([(-6, -8), (14, 0)], up) + at([(14, 4), (-6, 10)], lo), fill=rgb("#5c1028"))
+        poly([(6, 3), (20, -1 - gape * 0.06), (38, 0), (44, 3)], lo, "tongue")
+        line([(12, 2), (36, 1)], lo, "mouth")
+    #  its lower jaw: pale, darker under its chin, a rim of gum, and teeth standing up
+    poly([(-8, 2), (52, 3), (55, 6), (50, 10), (36, 14), (12, 15), (-6, 10)], lo, "belly")
+    poly([(-6, 10), (12, 15), (36, 14), (50, 10), (40, 11), (12, 12)], lo, "shark_l")
+    line([(0, 3), (52, 4)], lo, "mouth")
+    for n in range(7):
+        x = 6 + n * 6.5
+        poly([(x, 3), (x + 4, 3), (x + 2, -2 if n % 2 == 0 else -1)], lo, "white")
+    #  its head: a fin on its back, the snout, a darker back and a pale underside, gum and teeth, gills, a nostril, and an eye that means it
+    poly([(-6, -20), (-16, -38), (-9, -39), (12, -24)], up, "shark_d")
+    line([(-14, -36), (4, -24)], up, "shark_dd")
+    poly([(-10, 1), (-12, -18), (0, -25), (16, -27), (34, -23), (50, -14), (60, -5), (61, -1), (57, 1)], up, "shark")
+    poly([(-12, -18), (0, -25), (16, -27), (34, -23), (50, -14), (60, -5), (48, -10), (32, -18), (14, -21), (-2, -19), (-11, -12)], up, "shark_d")
+    line([(2, -24), (16, -26), (32, -22)], up, "shark_l")
+    poly([(4, 1), (57, 1), (61, -1), (58, -4), (40, -5), (20, -4)], up, "belly")
+    line([(0, 0), (56, 0)], up, "mouth")
+    for n in range(8):
+        x = 4 + n * 6.5
+        poly([(x, 1), (x + 4, 1), (x + 2, 6 if n % 2 == 0 else 5)], up, "white")
+    for n in range(3):
+        line([(-2 - n * 4, -15), (-4 - n * 4, -6)], up, "shark_dd")
+    dot(55, -5, up, "shark_dd")
+    #  the eye: white, a dark pupil looking where it bites, a glint, and a heavy brow
+    for (x, y) in [(31, -15), (32, -15), (33, -15), (30, -14), (31, -14), (32, -14), (33, -14), (34, -14), (30, -13), (31, -13), (32, -13), (33, -13), (34, -13), (31, -12), (32, -12), (33, -12)]:
+        dot(x, y, up, "white")
+    for (x, y) in [(32, -14), (33, -14), (32, -13), (33, -13)]:
+        dot(x, y, up, "pupil")
+    dot(33, -14, up, "white")
+    line([(27, -18), (36, -15)], up, "pupil", 2)
+    #  a dark outline round it all
+    out = im.copy()
+    o = rgb(BITE_OUTLINE)
+    for y in range(BH):
+        for x in range(BW):
+            if im.getpixel((x, y))[3] == 0 and any(im.getpixel((x + dx, y + dy))[3] for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)) if 0 <= x + dx < BW and 0 <= y + dy < BH):
+                out.putpixel((x, y), o)
+    #  shut on something: sparks fly from between its teeth
+    if snap:
+        do = ImageDraw.Draw(out)
+        hx, hy = HINGE[0] + 60, HINGE[1] + 1
+        for a, r0, r1, c in [(-62, 5, 12, "white"), (-34, 6, 15, "bell"), (-8, 7, 14, "white"), (20, 6, 15, "bell"), (48, 5, 12, "white"), (-48, 14, 17, "bell"), (6, 16, 19, "white"), (34, 15, 18, "white")]:
+            ca, sa = math.cos(math.radians(a)), math.sin(math.radians(a))
+            do.line([(hx + r0 * ca * 0.8, hy + r0 * sa), (hx + r1 * ca * 0.8, hy + r1 * sa)], fill=rgb(c), width=1)
+    return out
+
+
+#  A fish to eat, its nose to the left: FW x FH pixels, four pictures of it across (its tail up, its tail down, then turning away: three
+#  quarters on, and edge on), and a row for each kind (the plain one, the golden one). The game shows them one after another, and turned
+#  round for the other half of a turn: it spins as a coin does.
+FW, FH = 34, 22
+FISH = [("#ffb86b", "#e8923f", "#ffe0b0", "#8a4a1c"), ("#ffd84a", "#e8ae1c", "#fff3b8", "#8a5a00")]   # its colour, darker, its belly, its outline
+FISH_POSES = [(1.0, -1), (1.0, 1), (0.62, 0), (0.16, 0)]                                              # how wide it is seen, and where its tail is
+
+
+def fish(col, dark, belly, line, wide, wag):
+    im = Image.new("RGBA", (FW, FH), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    mid = (FW - 1) / 2
+    X = lambda x: mid + (x - mid) * wide
+    P = lambda pts: [(X(x), y) for x, y in pts]
+    if wide > 0.3:
+        #  its tail (forked, a ray along each half), the fin on its back, and its body with a paler belly
+        d.polygon(P([(23, 11), (32, 4 + wag), (29, 11 + wag * 0.5), (32, 18 + wag)]), fill=rgb(dark))
+        d.line(P([(25, 10), (31, 5 + wag)]), fill=rgb(col))
+        d.line(P([(25, 12), (31, 17 + wag)]), fill=rgb(col))
+        d.polygon(P([(9, 5), (15, 1), (20, 6)]), fill=rgb(dark))
+    else:
+        d.polygon([(mid - 1, 1), (mid + 1, 1), (mid + 1, 5), (mid - 1, 5)], fill=rgb(dark))
+    d.ellipse([X(1), 3, X(25), 18], fill=rgb(col))
+    body = im.copy()
+    d.ellipse([X(3), 11, X(23), 20], fill=rgb(belly))
+    #  (the belly only where the body is)
+    for y in range(FH):
+        for x in range(FW):
+            if body.getpixel((x, y))[3] == 0 or body.getpixel((x, y)) == rgb(dark):
+                im.putpixel((x, y), body.getpixel((x, y)))
+    if wide > 0.3:
+        #  scales, a gill, the fin at its side, its mouth and its eye
+        for sx, sy in [(12, 8), (16, 7), (20, 9), (14, 11), (18, 12), (22, 11)]:
+            d.point(P([(sx, sy)]) + P([(sx + 1, sy + 1)]), fill=rgb(dark))
+        d.line(P([(8, 7), (9, 10), (8, 13)]), fill=rgb(dark))
+        d.polygon(P([(11, 12), (16, 14), (12, 16)]), fill=rgb(dark))
+        d.point(P([(1, 12)]) + P([(2, 12)]), fill=rgb(line))
+        ex = round(X(5))
+        d.rectangle([ex - 1, 8, ex, 9], fill=rgb("pupil"))
+        if wide > 0.9:
+            d.point([(ex - 1, 8)], fill=rgb("white"))
+    else:
+        d.point([(mid - 2, 9), (mid + 2, 9)], fill=rgb("pupil"))
+    out = im.copy()
+    for y in range(FH):
+        for x in range(FW):
+            if im.getpixel((x, y))[3] == 0 and any(im.getpixel((x + dx, y + dy))[3] for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)) if 0 <= x + dx < FW and 0 <= y + dy < FH):
+                out.putpixel((x, y), rgb(line))
+    return out
+
+
+#  The critters, facing right (the game turns them round), a row for each land they are dressed for (the meadow, the ice, the desert, the lava
+#  cave, the neon city, the wasteland, where they are their own bones) and three pictures across: two of it going, and one of it flat (landed on).
+LANDS = 6
+BUN = (44, 46)
+VAC = (50, 24)
+CUC = (36, 88)
+BUN_C = [("#9aa3b5", "#6c727f"), ("#eef4fb", "#b9cbe0"), ("#c9a877", "#9a7a50"), ("#3b2c2c", "#241a1a"), ("#3a2466", "#24143f"), ("#e9dfc6", "#a8997c")]
+VAC_C = [("#39424f", "#22282f"), ("#9fc4e0", "#6f97b8"), ("#c9a877", "#9a7a50"), ("#3b2c2c", "#241a1a"), ("#39424f", "#22282f"), ("#e3d8bd", "#a8997c")]
+CUC_C = [("#58b368", "#397444"), ("#a8d8f0", "#78b0d0"), ("#5f9a4a", "#3f7032"), ("#3b2c2c", "#241a1a"), ("#2a1a55", "#1a0f38"), ("#e9dfc6", "#a8997c")]
+LIT = ["#ffffff", "#ffffff", "#e9cf9a", "#ff7a2a", "#35e8ff", "#ffffff"]          # what is laid on one: snow, sand, fire, neon
+PETAL = ["#ffd84a", "#ffffff", "#ff7ab0", "#ff7a2a", "#ff2bd6", "#8a7a66"]
+INK = "#1a1a1a"
+SOCKET = "#2a1e18"
+
+
+def shade(c, k):
+    """A colour towards black (k below 0) or white."""
+    r, g, b, _ = rgb(c)
+    t = 255 if k > 0 else 0
+    k = abs(k)
+    return "#%02x%02x%02x" % (round(r + (t - r) * k), round(g + (t - g) * k), round(b + (t - b) * k))
+
+
+def edged(im, line):
+    """The picture with a dark line round what was drawn."""
+    out = im.copy()
+    w, h = im.size
+    for y in range(h):
+        for x in range(w):
+            if im.getpixel((x, y))[3] == 0 and any(im.getpixel((x + dx, y + dy))[3] for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)) if 0 <= x + dx < w and 0 <= y + dy < h):
+                out.putpixel((x, y), rgb(line))
+    return out
+
+
+def flat(im, wide=1.3, tall=0.3):
+    """Landed on: the same picture, pressed down onto its feet."""
+    w, h = im.size
+    box = im.getbbox()
+    cut = im.crop(box)
+    nw, nh = min(round(cut.width * wide), w), max(round(cut.height * tall), 3)
+    out = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    out.paste(cut.resize((nw, nh), Image.NEAREST), ((w - nw) // 2, box[3] - nh))
+    return out
+
+
+def bunny(land, step):
+    """A dust bunny: a ball of fluff with two floppy ears, loose hairs, a scowl with two teeth, and quick feet."""
+    w, h = BUN
+    im = Image.new("RGBA", BUN, (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    bc, bd = BUN_C[land]
+    bones = land == 5
+    s = 1 if step else -1
+    cx, cy = 21, 28 - step
+    for fx in (cx - 7 + 2 * s, cx + 7 - 2 * s):
+        d.ellipse([fx - 5, 41, fx + 5, 45], fill=rgb(INK))
+    #  its ears, flopping as it goes
+    for side in (-1, 1):
+        bx, tip = cx + side * 8, (cx + side * (11 + s), 4 + (1 - step))
+        d.line([(bx, cy - 11), (bx + side * 2, cy - 18), tip], fill=rgb(bd), width=7)
+        d.ellipse([tip[0] - 3, tip[1] - 3, tip[0] + 3, tip[1] + 3], fill=rgb(bd))
+        d.line([(bx, cy - 11), (bx + side * 2, cy - 18), tip], fill=rgb(bc), width=4)
+        if not bones:
+            d.line([(bx + side, cy - 13), (bx + side * 2, cy - 18), (tip[0], tip[1] + 2)], fill=rgb("#ff9bb3"), width=1)
+    #  loose hairs, then the fluff: a darker ring of tufts behind a lighter one
+    for n in range(6):
+        a = math.radians(n * 60 + 20 + 8 * s)
+        d.line([(cx + 13 * math.cos(a), cy + 13 * math.sin(a)), (cx + 20 * math.cos(a + 0.15), cy + 20 * math.sin(a + 0.15))], fill=rgb(bd))
+    for n in range(11):
+        a = math.radians(n * 32.7)
+        x, y = cx + 14 * math.cos(a), cy + 13.5 * math.sin(a)
+        d.ellipse([x - 5, y - 5, x + 5, y + 5], fill=rgb(bd))
+    for n in range(9):
+        a = math.radians(n * 40 + 15)
+        x, y = cx + 11.5 * math.cos(a), cy + 11 * math.sin(a)
+        d.ellipse([x - 5.5, y - 5.5, x + 5.5, y + 5.5], fill=rgb(bc))
+    d.ellipse([cx - 13, cy - 13, cx + 13, cy + 13], fill=rgb(bc))
+    d.ellipse([cx - 10, cy - 11, cx - 1, cy - 6], fill=rgb(shade(bc, 0.3)))
+    for n in range(5):
+        x, y = cx - 8 + n * 4, cy + 6 + (n * 7) % 5
+        d.line([(x - 1, y), (x, y + 1), (x + 1, y)], fill=rgb(bd))
+    #  its face, a little towards where it is going
+    fx = cx + 2
+    for side in (-1, 1):
+        ex = fx + side * 6
+        if bones:
+            d.ellipse([ex - 4, cy - 6, ex + 4, cy + 4], fill=rgb(SOCKET))
+            d.point([(ex + 1, cy - 1)], fill=rgb("#ff5a3a"))
+        else:
+            d.ellipse([ex - 4, cy - 6, ex + 3, cy + 3], fill=rgb(INK))
+            d.ellipse([ex - 3, cy - 5, ex + 2, cy + 2], fill=rgb("white"))
+            d.rectangle([ex, cy - 2, ex + 1, cy], fill=rgb(INK))
+            d.point([(ex + 1, cy - 2)], fill=rgb("white"))
+            d.line([(ex + side * 5, cy - 9), (ex - side * 3, cy - 5)], fill=rgb(INK), width=2)
+            d.rectangle([ex + side * 4 - 1, cy + 4, ex + side * 4 + 1, cy + 5], fill=rgb("#ff8fc0"))
+    if bones:
+        d.polygon([(fx, cy + 2), (fx + 1, cy + 5), (fx - 1, cy + 5)], fill=rgb(SOCKET))
+        d.rectangle([fx - 6, cy + 7, fx + 6, cy + 10], fill=rgb("#f6efdc"))
+        for n in range(5):
+            d.line([(fx - 4 + n * 2, cy + 7), (fx - 4 + n * 2, cy + 10)], fill=rgb(SOCKET))
+        d.line([(cx - 4, cy - 13), (cx - 2, cy - 10), (cx - 4, cy - 8)], fill=rgb("#7a6a54"))
+    else:
+        d.line([(fx - 4, cy + 8), (fx - 2, cy + 6), (fx + 2, cy + 6), (fx + 4, cy + 8)], fill=rgb(INK))
+        d.rectangle([fx - 2, cy + 7, fx - 1, cy + 8], fill=rgb("white"))
+        d.rectangle([fx + 1, cy + 7, fx + 2, cy + 8], fill=rgb("white"))
+    #  snow on its head (the ice); a crack with fire in it (the cave); a ring of neon round it (the city)
+    if land == 1:
+        d.ellipse([cx - 10, cy - 16, cx + 10, cy - 10], fill=rgb("white"))
+    if land == 3:
+        d.line([(cx - 8, cy - 3), (cx - 10, cy + 1), (cx - 7, cy + 5), (cx - 9, cy + 10)], fill=rgb(LIT[3]))
+    out = edged(im, shade(bd, -0.5))
+    if land == 4:
+        ImageDraw.Draw(out).ellipse([cx - 18, cy - 17, cx + 18, cy + 17], outline=rgb(LIT[4]))
+    return out
+
+
+def vacuum(land, step):
+    """A robot vacuum: a low puck with a bumper, a dark visor with two red eyes that scowl, a turret that scans, a brush out in front, and wheels."""
+    w, h = VAC
+    im = Image.new("RGBA", VAC, (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    vc, vd = VAC_C[land]
+    #  the brush, spinning ahead of it
+    for (x1, y1) in ([(49, 17), (47, 22), (44, 18)] if step else [(48, 20), (45, 16), (49, 22)]):
+        d.line([(45, 20), (x1, y1)], fill=rgb("#ffd84a"))
+    for wx in (14, 34):
+        d.ellipse([wx - 4, 15, wx + 4, 23], fill=rgb(INK))
+        d.rectangle([wx - 1, 18, wx + 1, 20], fill=rgb("#8a8f9c"))
+        d.point([(wx + (3 if step else 0), 19 + (0 if step else 3))], fill=rgb("#8a8f9c"))
+    #  the turret on its lid, and its light
+    d.rounded_rectangle([14, 1, 26, 6], 2, fill=rgb(vd))
+    lx = 17 + 5 * step
+    d.rectangle([lx, 2, lx + 2, 3], fill=rgb("#7ee7ff"))
+    #  the body: its lid, a lighter band, the bumper round its foot
+    d.rounded_rectangle([3, 5, 44, 20], 7, fill=rgb(vc))
+    d.line([(9, 7), (38, 7)], fill=rgb(shade(vc, 0.28)), width=2)
+    d.rounded_rectangle([3, 14, 44, 20], 3, fill=rgb(vd))
+    d.line([(5, 14), (42, 14)], fill=rgb(shade(vd, 0.2)))
+    if land in (1, 2):
+        d.ellipse([8, 3, 34, 8], fill=rgb(LIT[land]))
+    if land == 3:
+        d.line([(5, 17), (42, 17)], fill=rgb(LIT[3]))
+    if land == 5:
+        for n in range(5):
+            d.line([(8 + n * 4, 7), (9 + n * 4, 13)], fill=rgb("#7a6a54"))
+    #  the lights at its back: one green, one amber that blinks
+    d.rectangle([7, 10, 8, 11], fill=rgb("#63e6a0"))
+    d.rectangle([11, 10, 12, 11], fill=rgb("#ffb86b" if step else shade("#ffb86b", -0.6)))
+    #  the visor, and the eyes in it: the side of each next to the other is the low one (a scowl)
+    d.rounded_rectangle([22, 8, 43, 14], 3, fill=rgb("#10131a"))
+    d.line([(24, 9), (41, 9)], fill=rgb("#2a2f3a"))
+    for ex, inner in ((27, 1), (35, -1)):
+        d.rectangle([ex, 11, ex + 4, 13], fill=rgb("#ff4d5e"))
+        d.rectangle([ex + (0 if inner < 0 else 3), 10, ex + (1 if inner < 0 else 4), 10], fill=rgb("#ff4d5e"))
+    return edged(im, shade(vd, -0.5))
+
+
+def cucumber(land, step):
+    """A cucumber, tall: warts down its sides, pale stripes, a flower on its head, a scowl with one fang. `step` 1: long, on its way up or down."""
+    w, h = CUC
+    im = Image.new("RGBA", CUC, (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    cc, cd_ = CUC_C[land]
+    bones = land == 5
+    top = 24 - 8 * step            # the top of its body
+    foot = 86
+    cx = 18
+    for fx in (cx - 7, cx + 7):
+        d.ellipse([fx - 5, foot - 3, fx + 5, foot + 1], fill=rgb(cd_))
+    n_w = 8
+    for n in range(n_w):
+        wy = foot - 10 - n * (foot - top - 22) / (n_w - 1)
+        wx = cx + (1 if n % 2 else -1) * 14
+        d.ellipse([wx - 2, wy - 2, wx + 2, wy + 2], fill=rgb(cc))
+        if land == 2:
+            d.line([(wx, wy), (wx + (5 if n % 2 else -5), wy - 2)], fill=rgb("#f6efdc"))
+    #  the stalk and its flower
+    d.rectangle([cx - 2, top - 7, cx + 1, top + 2], fill=rgb(cd_))
+    for n in range(5):
+        a = math.radians(n * 72 + 18)
+        x, y = cx + 1 + 4 * math.cos(a), top - 10 + 4 * math.sin(a)
+        d.ellipse([x - 3, y - 3, x + 3, y + 3], fill=rgb(PETAL[land]))
+    d.ellipse([cx - 1, top - 12, cx + 3, top - 8], fill=rgb("#f08a2e"))
+    #  the body: darker down one side, pale stripes along it, and darker bumps
+    d.rounded_rectangle([cx - 14, top, cx + 13, foot - 2], 13, fill=rgb(cc))
+    d.rounded_rectangle([cx + 4, top + 5, cx + 12, foot - 6], 5, fill=rgb(shade(cc, -0.13)))
+    d.line([(cx - 9, top + 9), (cx - 9, foot - 10)], fill=rgb(shade(cc, 0.3) if land != 4 else "#7dff5a"), width=2)
+    d.line([(cx - 2, top + 5), (cx - 2, foot - 6)], fill=rgb(shade(cc, 0.16)))
+    d.line([(cx + 5, top + 7), (cx + 5, foot - 8)], fill=rgb(shade(cc, 0.1)))
+    for n in range(9):
+        bx = cx - 9 + (n * 7) % 19
+        by = foot - 8 - (n * 11) % 22 if n < 6 else top + 5 + (n * 5) % 9
+        d.rectangle([bx, by, bx + 1, by + 1], fill=rgb(cd_))
+    fy = top + 22                  # its eyes
+    if land == 3:
+        d.line([(cx - 8, foot - 8), (cx - 5, foot - 13), (cx - 9, foot - 18), (cx - 6, foot - 24)], fill=rgb(LIT[3]))
+    if bones:
+        for n in range(6):
+            yy = foot - 8 - n * 6 if n < 3 else top + 4 + (n - 3) * 4
+            d.line([(cx - 12, yy), (cx + 11, yy)], fill=rgb("#7a6a54"))
+    d.rectangle([cx - 9, top + 5, cx - 6, top + 7], fill=rgb(shade(cc, 0.4)))
+    #  the face: wide eyes under heavy brows, dark cheeks, and a scowl with a fang
+    for side in (-1, 1):
+        ex = cx + side * 6
+        d.ellipse([ex - 5, fy - 5, ex + 4, fy + 5], fill=rgb(INK))
+        d.ellipse([ex - 4, fy - 4, ex + 3, fy + 4], fill=rgb("white"))
+        d.rectangle([ex - 1, fy - 1, ex + 2, fy + 2], fill=rgb(INK))
+        d.point([(ex + 2, fy - 1)], fill=rgb("white"))
+        d.line([(ex + side * 6, fy - 9), (ex - side * 4, fy - 4)], fill=rgb(INK), width=2)
+        d.ellipse([cx + side * 10 - 3, fy + 5, cx + side * 10 + 2, fy + 8], fill=rgb(cd_))
+    d.line([(cx - 5, fy + 12), (cx - 2, fy + 9), (cx + 2, fy + 9), (cx + 5, fy + 12)], fill=rgb(INK), width=2)
+    d.polygon([(cx + 1, fy + 10), (cx + 3, fy + 10), (cx + 2, fy + 13)], fill=rgb("white"))
+    return edged(im, shade(cd_, -0.5))
+
+
+#  What is picked up, each in its bubble: catnip, a star, a shark. Two pictures of each (what is in the bubble rocks).
+ITEM = 42
+ITEMS = [("nip", "#63e6a0"), ("star", "#ffd84a"), ("shark", "#6fb7e8")]
+
+
+def item(kind, tint, step):
+    im = Image.new("RGBA", (ITEM, ITEM), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    m = ITEM // 2
+    t = rgb(tint)[:3]
+    d.ellipse([0, 0, ITEM - 1, ITEM - 1], fill=t + (60,))
+    d.ellipse([2, 2, ITEM - 3, ITEM - 3], fill=(255, 255, 255, 190))
+    d.ellipse([3, 3, ITEM - 4, ITEM - 4], fill=tuple(round(v * 0.35 + 255 * 0.65) for v in t) + (110,))
+    d.line([(10, 8), (15, 6)], fill=(255, 255, 255, 230), width=2)
+    d.point([(8, 11)], fill=(255, 255, 255, 230))
+    lean = (-1, 1)[step]
+    if kind == "star":
+        pts = []
+        for n in range(10):
+            a = math.radians(n * 36 - 90 + lean * 9)
+            r = 12 if n % 2 == 0 else 5.5
+            pts.append((m + r * math.cos(a), m + 1 + r * math.sin(a)))
+        d.polygon(pts, fill=rgb("#ffd84a"), outline=rgb("#a85a00"))
+        d.point([(m - 3, m), (m + 3, m)], fill=rgb(INK))
+        d.line([(m - 2, m + 3), (m, m + 4), (m + 2, m + 3)], fill=rgb(INK))
+    elif kind == "shark":
+        y = m + lean
+        d.polygon([(m + 6, y), (m + 14, y - 6), (m + 11, y), (m + 14, y + 5)], fill=rgb("shark_d"))
+        d.polygon([(m - 3, y - 5), (m + 2, y - 12), (m + 5, y - 5)], fill=rgb("shark_d"))
+        d.ellipse([m - 13, y - 6, m + 9, y + 6], fill=rgb("shark"))
+        d.chord([m - 13, y - 6, m + 9, y + 6], 20, 160, fill=rgb("belly"))
+        d.line([(m - 12, y + 2), (m - 5, y + 2)], fill=rgb(INK))
+        for n in range(3):
+            d.point([(m - 11 + n * 2, y + 3)], fill=rgb("white"))
+        d.rectangle([m - 8, y - 3, m - 7, y - 2], fill=rgb(INK))
+        d.line([(m - 1, y - 2), (m - 1, y + 1)], fill=rgb("shark_dd"))
+        d.line([(m + 1, y - 2), (m + 1, y + 1)], fill=rgb("shark_dd"))
+    else:
+        #  catnip: a sprig, a leaf to each side all the way up and one at its tip
+        top = (m + lean * 2, m - 12)
+        d.line([(m, m + 12), (m, m), top], fill=rgb("#2f8a58"), width=2)
+        for n in range(3):
+            y = m + 8 - n * 6
+            x = m + lean * n * 0.6
+            for side in (-1, 1):
+                d.polygon([(x, y), (x + side * 8, y - 5), (x + side * 7, y - 1), (x + side * 2, y + 1)], fill=rgb("#63e6a0"))
+                d.line([(x, y), (x + side * 6, y - 3)], fill=rgb("#2f8a58"))
+        d.polygon([top, (top[0] - 3, top[1] + 5), (top[0] + 3, top[1] + 5)], fill=rgb("#63e6a0"))
+    return im
+
+
+#  What is in the way. A pool (of lava; in the city a vat of something lit, in the wasteland of something green): as long as the game
+#  wants, so in three pieces (its left end, 8 across; its middle, 16, laid end to end; its right end, 8), four pictures of it bubbling.
+POOL = (32, 24)
+POOLS = ["#ff6a2a", "#35e8ff", "#a6d63a"]
+
+
+def pool(col, step):
+    w, h = POOL
+    im = Image.new("RGBA", POOL, (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    hot = shade(col, 0.7)
+    d.rounded_rectangle([0, 3, w - 1, h - 1], 6, fill=rgb("#2a1512"))
+    d.rounded_rectangle([3, 3, w - 4, h - 5], 5, fill=rgb(shade(col, -0.5)))
+    d.rounded_rectangle([4, 3, w - 5, 14], 4, fill=rgb(col))
+    d.line([(5, 3), (w - 6, 3)], fill=rgb(shade(col, 0.35)))
+    #  (its middle: what moves, and comes round again every 16)
+    for x0, y, n in ((2 + 4 * step, 7, 6), (10 + 4 * step, 11, 4)):
+        for i in range(n):
+            d.point([(8 + (x0 + i) % 16, y)], fill=rgb(hot))
+    for bx, ph in ((4, step), (12, (step + 2) % 4)):
+        if ph == 3:
+            d.point([(8 + bx - 2, 2), (8 + bx + 2, 2), (8 + bx, 0)], fill=rgb(hot))
+        else:
+            d.ellipse([8 + bx - ph, 4 - ph, 8 + bx + ph, 4 + ph], fill=rgb(hot), outline=rgb("white") if ph == 2 else None)
+    return im
+
+
+#  Over the ice the pool is a bed of icicles, points up: four of them (and the same four with a glint), 10 across.
+ICE = (10, 26)
+
+
+def icicle(n, glint):
+    im = Image.new("RGBA", ICE, (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    tall = (16, 22, 19, 25)[n]
+    d.polygon([(0, 25), (5, 25 - tall), (9, 25)], fill=rgb("#9fd2f2"))
+    d.polygon([(0, 25), (5, 25 - tall), (4, 25)], fill=rgb("#eaf7ff"))
+    d.line([(6, 27 - tall), (9, 25)], fill=rgb("#6fa8d0"))
+    if glint:
+        gx, gy = 4, 29 - tall
+        d.line([(gx - 2, gy), (gx + 2, gy)], fill=rgb("white"))
+        d.line([(gx, gy - 2), (gx, gy + 2)], fill=rgb("white"))
+    return im
+
+
+#  A sprinkler: its foot (its lamp dark, then lit), and its jet in two pieces, two pictures of each: the head of it (24 across) and a length
+#  of it (16 across and high), laid one on another as high as it goes.
+def sprinkler(lit):
+    im = Image.new("RGBA", (24, 12), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([1, 8, 22, 11], 1, fill=rgb("#5a6270"))
+    d.rounded_rectangle([7, 3, 16, 9], 2, fill=rgb("#8a93a3"))
+    d.line([(8, 4), (8, 8)], fill=rgb("#b9c0cc"))
+    d.rectangle([9, 0, 14, 2], fill=rgb("#ff4d5e" if lit else "#2b313c"))
+    return edged(im, "#2b313c")
+
+
+def jet(head, step):
+    w = 24 if head else 16
+    im = Image.new("RGBA", (w, 16), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    m = w // 2
+    water, pale = rgb("#5cc8ff")[:3] + (215,), (255, 255, 255, 235)
+    top = 5 if head else 0
+    if head:
+        d.ellipse([m - 9, 1, m + 8, 11], fill=pale)
+        d.ellipse([m - 7, 3, m + 6, 12], fill=water)
+        for dx, dy in ((-11, 6 + 3 * step), (10, 4 + 4 * step), (-9, 12 - 2 * step), (9, 12 - step)):
+            d.point([(m + dx, dy)], fill=water)
+    d.rectangle([m - 7, top, m + 6, 15], fill=water)
+    for y in range(top, 16):
+        x = m - 2 + ((y // 2 + step) % 2)
+        d.line([(x, y), (x + 3, y)], fill=pale)
+        if (y + step * 2) % 4 == 0:
+            d.point([(m - 6, y), (m + 5, y + 1 if y < 15 else y)], fill=pale)
+    return im
+
+
+#  A cushion (at rest, pressed, sprung), and the two arrows over it that say what it does (two pictures: they bob).
+def cushion(how):
+    im = Image.new("RGBA", (48, 22), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    col = "#ff7aa8"
+    x0, y0, x1 = ((3, 7, 44), (1, 12, 46), (7, 2, 40))[how]
+    d.ellipse([x0 - 1, y0 + 3, x1 + 1, 21], fill=rgb(shade(col, -0.3)))
+    d.ellipse([x0, y0, x1, 19], fill=rgb(col))
+    d.ellipse([x0 + 7, y0 + 1, x0 + 22, y0 + 5], fill=rgb(shade(col, 0.35)))
+    for n in (-2, -1, 1, 2):
+        d.line([(24 + n * 7, y0 + 3 + abs(n)), (24 + n * 9, 18 - abs(n))], fill=rgb(shade(col, -0.3)))
+    d.rectangle([22, (y0 + 19) // 2 - 1, 25, (y0 + 19) // 2], fill=rgb("#ffe08a"))
+    return edged(im, shade(col, -0.55))
+
+
+def arrows(step):
+    im = Image.new("RGBA", (14, 22), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    for n, a in ((0, 200), (1, 120)):
+        y = 14 - n * 9 - step * 2
+        d.line([(1, y + 5), (6, y), (7, y), (12, y + 5)], fill=(255, 255, 255, a), width=2)
+    return im
+
+
+#  A cactus: a ribbed trunk with two arms, spines, and a flower. Green, and (in the wasteland) dead and grey.
+def cactus(col):
+    im = Image.new("RGBA", (32, 56), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    dark = shade(col, -0.3)
+    for pts in ([(16, 36), (6, 36), (6, 24)], [(16, 28), (26, 28), (26, 13)]):
+        d.line(pts, fill=rgb(col), width=7, joint="curve")
+        x, y = pts[-1]
+        d.ellipse([x - 3, y - 4, x + 3, y + 2], fill=rgb(col))
+        d.line([(x + 2, y), (x + 2, pts[1][1] - 2)], fill=rgb(dark))
+    d.rounded_rectangle([10, 6, 22, 55], 6, fill=rgb(col))
+    d.rectangle([19, 9, 21, 54], fill=rgb(shade(col, -0.14)))
+    for x in (13, 17):
+        d.line([(x, 9), (x, 54)], fill=rgb(dark))
+    d.line([(11, 10), (11, 50)], fill=rgb(shade(col, 0.25)))
+    for n in range(8):
+        side = 1 if n % 2 else -1
+        y = 50 - n * 5
+        d.line([(16 + side * 7, y), (16 + side * 10, y - 1)], fill=rgb("white"))
+    for n in range(5):
+        a = math.radians(n * 72)
+        d.rectangle([16 + round(3 * math.cos(a)) - 1, 4 + round(3 * math.sin(a)) - 1, 16 + round(3 * math.cos(a)), 4 + round(3 * math.sin(a))], fill=rgb("#ff7aa8"))
+    d.point([(16, 4), (15, 4)], fill=rgb("#ffd84a"))
+    return edged(im, shade(col, -0.6))
+
+
+#  What is over the view. A heart: whole, lost, and four of it on its way back (filling from its foot).
+HEART = ["..XXX.....XXX..",
+         ".XXXXX...XXXXX.",
+         "XXXXXXX.XXXXXXX",
+         "XXXXXXXXXXXXXXX",
+         "XXXXXXXXXXXXXXX",
+         "XXXXXXXXXXXXXXX",
+         ".XXXXXXXXXXXXX.",
+         "..XXXXXXXXXXX..",
+         "...XXXXXXXXX...",
+         "....XXXXXXX....",
+         ".....XXXXX.....",
+         "......XXX......",
+         ".......X......."]
+
+
+def heart(full):
+    """`full`: how many of its 13 rows, from the foot, are red (the rest are a shadow of it)."""
+    im = Image.new("RGBA", (18, 16), (0, 0, 0, 0))
+    red, lost = rgb("#ff5c8a"), (224, 230, 242, 70)
+    for y, row in enumerate(HEART):
+        for x, ch in enumerate(row):
+            if ch == "X":
+                on = y >= 13 - full
+                col = red if on else lost
+                if on and (x + y >= 20 or (y >= 9 and x >= 9)):
+                    col = rgb(shade("#ff5c8a", -0.22))
+                im.putpixel((x + 1, y + 1), col)
+    if full >= 12:
+        for x, y in ((3, 3), (4, 3), (3, 4), (4, 2)):
+            im.putpixel((x, y), rgb("#ffd0de"))
+    return edged(im, "#101622") if full else im
+
+
+def small(kind):
+    """What she has picked up, small, beside how long it lasts."""
+    im = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    if kind == "nip":
+        d.line([(7, 14), (7, 3)], fill=rgb("#2f8a58"))
+        for y in (11, 8, 5):
+            d.line([(7, y), (3, y - 2)], fill=rgb("#63e6a0"), width=2)
+            d.line([(8, y), (12, y - 2)], fill=rgb("#63e6a0"), width=2)
+        d.rectangle([7, 1, 8, 3], fill=rgb("#b48cff"))
+    elif kind == "star":
+        d.polygon(star_pts(7.5, 8, 6.5, 2.8, 0), fill=rgb("#ffd84a"))
+        d.point([(6, 8), (9, 8)], fill=rgb(INK))
+    elif kind == "shark":
+        d.polygon([(4, 8), (1, 4), (2, 8), (1, 12)], fill=rgb("shark_d"))
+        d.polygon([(6, 5), (8, 1), (10, 5)], fill=rgb("shark_d"))
+        d.ellipse([3, 4, 14, 11], fill=rgb("shark"))
+        d.chord([3, 4, 14, 11], 10, 170, fill=rgb("belly"))
+        d.point([(12, 7)], fill=rgb(INK))
+        d.line([(10, 9), (14, 9)], fill=rgb(INK))
+    else:
+        #  a note, for the song's name
+        d.ellipse([2, 10, 6, 13], fill=rgb("white"))
+        d.line([(6, 11), (6, 2)], fill=rgb("white"))
+        d.line([(6, 2), (9, 4), (9, 6)], fill=rgb("white"))
+    return edged(im, "#101622")
+
+
+def star_pts(cx, cy, r, r2, turn):
+    return [(cx + (r if n % 2 == 0 else r2) * math.cos(math.radians(n * 36 - 90 + turn)), cy + (r if n % 2 == 0 else r2) * math.sin(math.radians(n * 36 - 90 + turn))) for n in range(10)]
+
+
+def burst_star(col, r, turn):
+    """A plain star, for a burst of them: gold or white, big or small, upright or turned."""
+    im = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
+    ImageDraw.Draw(im).polygon(star_pts(7.5, 7.5, r, r * 0.45, turn), fill=rgb(col))
+    return edged(im, "#a85a00") if r > 4 else im
+
+
+def switch(at):
+    """The switch on the title card: off, half way, on."""
+    im = Image.new("RGBA", (28, 16), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    track = ("#4e647f", "#a69db0", "#fed6e1")[at]
+    d.rounded_rectangle([1, 2, 26, 13], 6, fill=rgb(track))
+    d.line([(6, 3), (21, 3)], fill=rgb(shade(track, -0.25)))
+    kx = (7, 13, 20)[at]
+    d.ellipse([kx - 5, 3, kx + 5, 12], fill=rgb("#e0e6f2"))
+    d.line([(kx - 2, 5), (kx + 1, 5)], fill=rgb("white"))
+    d.line([(kx - 3, 11), (kx + 3, 11)], fill=rgb("#aab4c6"))
+    return edged(im, "#101622")
+
+
+def button(hot):
+    """The button on the card (its word is written over it)."""
+    im = Image.new("RGBA", (104, 26), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([1, 1, 102, 24], 11, fill=(254, 214, 225, 110 if hot else 70), outline=(224, 230, 242, 230 if hot else 150))
+    d.line([(12, 3), (91, 3)], fill=(255, 255, 255, 90 if hot else 50))
+    return im
+
+
+#  What grows on the ground: a row for each land, five things across (a tuft, a bloom, a lump, the land's own thing, a fern), two pictures of each.
+DECO = 24
+TUFT = ["#4db37d", "#d8f0ff", "#c9a05a", "#ff9a3a", "#35e8ff", "#8f7f5e"]
+STALK = ["#45a070", "#a9d4f0", "#9a8a4a", "#cfc4d6", "#8a93a3", "#d8cfb8"]
+BLOOM = ["#ff8fb8", "#eaf6ff", "#ff9a4a", "#5ef0dc", "#ff2bd6", "#e9dfc6"]
+EYE = ["#f08a2e", "#7ec8f0", "#ffe08a", "#e8fffb", "#ffffff", "#2a1e18"]
+LUMP = ["#9aa0aa", "#ffffff", "#d9a066", "#54434c", "#3d4760", "#ddd3ba"]
+FERN = [("#57ca8d", "#4db37d"), ("#8a7a70", "#8a7a70"), ("#9a8a4a", "#9a8a4a"), ("#ff7ad0", "#ffa0e0"), ("#35e8ff", "#ff2bd6"), ("#6e5c48", "#6e5c48")]
+
+
+def deco(land, kind, step):
+    im = Image.new("RGBA", (DECO, DECO), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    m, foot = 12, 23
+    sway = step if land in (0, 2, 5) else 0
+    line = None
+    if kind == 0:
+        col = TUFT[land]
+        for n, (dx, tall) in enumerate(((-4, 8), (0, 12), (4, 9))):
+            tip = (m + dx * 1.6 + sway, foot - tall)
+            d.line([(m + dx // 2, foot), tip], fill=rgb(col), width=2)
+            if land in (1, 3, 4):
+                d.point([tip], fill=rgb("white" if step == 0 or land == 1 else col))
+        line = shade(col, -0.55)
+    elif kind == 1:
+        #  (in the meadow its two pictures are two colours of flower; in the cave and the city it is lit, and flickers)
+        col = "#ffe08a" if land == 0 and step else BLOOM[land]
+        top = (m + 1, foot - 13)
+        if land in (3, 4):
+            d.ellipse([top[0] - 7, top[1] - 7, top[0] + 7, top[1] + 7], fill=rgb(col)[:3] + (40 if step else 70,))
+        d.line([(m, foot), top], fill=rgb(STALK[land]))
+        d.point([(m - 1, foot - 5), (m + 2, foot - 8)], fill=rgb(STALK[land]))
+        for n in range(5):
+            a = math.radians(n * 72 - 90)
+            x, y = top[0] + round(3 * math.cos(a)), top[1] + round(3 * math.sin(a))
+            d.rectangle([x - 1, y - 1, x + 1, y + 1], fill=rgb(col))
+        d.rectangle([top[0] - 1, top[1] - 1, top[0], top[1]], fill=rgb(EYE[land]))
+    elif kind == 2:
+        col = LUMP[land]
+        w, h = ((11, 8), (8, 6))[step]
+        d.chord([m - w, foot - h, m + w, foot + h], 180, 360, fill=rgb(col))
+        d.chord([m - w + 5, foot - h + 3, m + w, foot + h], 200, 360, fill=rgb(shade(col, -0.14)))
+        d.line([(m - w + 4, foot - h + 2), (m - 1, foot - h + 1)], fill=rgb(shade(col, 0.5)))
+        d.point([(m + 3, foot - 2), (m - 4, foot - 3)], fill=rgb(shade(col, -0.3)))
+        line = shade(col, -0.5)
+    elif kind == 3 and land == 0:
+        #  a toadstool: a pale stem, a red cap with spots (two sizes of it)
+        tall = 9 - 2 * step
+        d.rectangle([m - 1, foot - tall, m + 1, foot], fill=rgb("#f6ead6"))
+        d.chord([m - 7 + step, foot - tall - 6, m + 7 - step, foot - tall + 6], 180, 360, fill=rgb("#e2483c"))
+        d.point([(m - 3, foot - tall - 2), (m + 2, foot - tall - 3), (m + 4, foot - tall - 1), (m - 1, foot - tall - 5)], fill=rgb("white"))
+        line = "#6a1f1a"
+    elif kind == 3 and land in (1, 3, 5):
+        #  spikes: of ice; of rock with a hot tip; of bone
+        col = ("", "#cfeaff", "", "#4a3640", "", "#e9dfc6")[land]
+        for dx, tall in ((-5, 10), (0, 16), (5, 8)):
+            d.polygon([(m + dx - 3, foot), (m + dx + dx // 5, foot - tall), (m + dx + 3, foot)], fill=rgb(col))
+            d.line([(m + dx - 2, foot), (m + dx + dx // 5, foot - tall)], fill=rgb(shade(col, 0.15 if land == 3 else 0.6)))
+            if land == 3:
+                d.point([(m + dx + dx // 5, foot - tall)], fill=rgb("#fff2a0" if step else "#ff9a3a"))
+        line = shade(col, -0.5)
+    elif kind == 3 and land == 2:
+        #  a dry bush
+        for n in range(7):
+            a = math.radians(200 + n * 23)
+            end = (m + 10 * math.cos(a), foot + 11 * math.sin(a))
+            d.line([(m, foot), end], fill=rgb("#8a6a3a"))
+            a2 = a + 0.25 + 0.1 * step
+            d.line([(m + 6 * math.cos(a), foot + 6 * math.sin(a)), (m + 10 * math.cos(a2), foot + 10 * math.sin(a2))], fill=rgb("#a8854a"))
+    elif kind == 3:
+        #  in the city, a small sign on a post, lit (two colours of it)
+        nc = ("#35e8ff", "#ff2bd6")[step]
+        d.line([(m, foot), (m, foot - 8)], fill=rgb("#8a93a3"))
+        d.rectangle([m - 8, foot - 17, m + 8, foot - 8], fill=rgb("#10131f"), outline=rgb(nc))
+        d.line([(m - 5, foot - 14), (m + 5, foot - 14)], fill=rgb(nc))
+        d.line([(m - 5, foot - 11), (m + 1, foot - 11)], fill=rgb("white"))
+    else:
+        #  a fern, its fronds bowing (a bare twig in the snow; a thorn; a crystal that glows)
+        if land == 3:
+            d.ellipse([m - 9, foot - 14, m + 9, foot + 4], fill=rgb("#ff7ad0")[:3] + (30 if step else 50,))
+        reach = (1.0, 0.8, 0.7, 0.75, 0.9, 0.7)[land]
+        for n in (0, 4, 1, 3, 2):
+            lean = (n - 2) / 2
+            l = (15 - 2.5 * abs(n - 2)) * reach
+            mid = (m + lean * 3 + sway * lean, foot - l * 0.7)
+            end = (m + lean * l * 0.75 + sway * (1 if lean else 0), foot - l * (1 - 0.45 * abs(lean)))
+            d.line([(m, foot), mid, end], fill=rgb(FERN[land][n % 2]), width=3 if land == 3 else 2 if land == 0 else 1)
+    return edged(im, line) if line else im
+
+
 def main():
     where = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.abspath(__file__))
-    sheet = Image.new("RGBA", (CW * 5, CH * len(ROWS) * 2), (0, 0, 0, 0))
+    rows = CH * len(ROWS) * 2
+    bites = BH * ((len(BITE) + 1) // 2)
+    top = rows + bites + FH * len(FISH)       # where the critters start
+    sheet = Image.new("RGBA", (CW * 5, top + LANDS * (BUN[1] + VAC[1] + CUC[1]) + 3 * ITEM + 3 * POOL[1] + ICE[1] + 28 + 22 + 56 + 16 + 16 + 26 + LANDS * DECO), (0, 0, 0, 0))
     for f, (face, shark) in enumerate(ROWS):
         for i, pose in enumerate(POSES):
             img = picture(pose, face, shark)
             sheet.paste(img, (i * CW, f * CH))
             sheet.paste(img.transpose(Image.FLIP_LEFT_RIGHT), (i * CW, (f + len(ROWS)) * CH))
+    for i, gape in enumerate(BITE):
+        sheet.paste(bite(gape), (i % 2 * BW, rows + i // 2 * BH))
+    for r, colours in enumerate(FISH):
+        for i, (wide, wag) in enumerate(FISH_POSES):
+            sheet.paste(fish(*colours, wide, wag), (i * FW, rows + bites + r * FH))
+    for size, draw in ((BUN, bunny), (VAC, vacuum), (CUC, cucumber)):
+        for land in range(LANDS):
+            for i in range(3):
+                img = flat(draw(land, 0)) if i == 2 else draw(land, i)
+                sheet.paste(img, (i * size[0], top + land * size[1]))
+        top += LANDS * size[1]
+    for r, (kind, tint) in enumerate(ITEMS):
+        for i in range(2):
+            sheet.paste(item(kind, tint, i), (i * ITEM, top + r * ITEM))
+    top += 3 * ITEM
+    for r, col in enumerate(POOLS):
+        for i in range(4):
+            sheet.paste(pool(col, i), (i * POOL[0], top + r * POOL[1]))
+    top += 3 * POOL[1]
+    for i in range(8):
+        sheet.paste(icicle(i % 4, i >= 4), (i * ICE[0], top))
+    top += ICE[1]
+    for i in range(2):
+        sheet.paste(sprinkler(i == 1), (i * 24, top))
+        sheet.paste(jet(True, i), (48 + i * 24, top))
+        sheet.paste(jet(False, i), (96 + i * 16, top))
+    top += 28
+    for i in range(3):
+        sheet.paste(cushion(i), (i * 48, top))
+    for i in range(2):
+        sheet.paste(arrows(i), (150 + i * 14, top))
+    top += 22
+    for i, col in enumerate(("#4fb07a", "#a39880")):
+        sheet.paste(cactus(col), (i * 32, top))
+    top += 56
+    for i, full in enumerate((13, 0, 3, 6, 9, 11)):
+        sheet.paste(heart(full), (i * 18, top))
+    for i, kind in enumerate(("nip", "star", "shark", "note")):
+        sheet.paste(small(kind), (108 + i * 16, top))
+    for row, turn in enumerate((0, 36)):
+        for i, (col, r) in enumerate((("#ffd84a", 6.5), ("#ffffff", 6.5), ("#ffd84a", 3.5), ("#ffffff", 3.5))):
+            sheet.paste(burst_star(col, r, turn), (172 + i * 16, top + row * 16))
+    top += 16
+    for i in range(3):
+        sheet.paste(switch(i), (i * 28, top))
+    top += 16
+    for i in range(2):
+        sheet.paste(button(i == 1), (i * 104, top))
+    top += 26
+    for land in range(LANDS):
+        for kind in range(5):
+            for i in range(2):
+                sheet.paste(deco(land, kind, i), ((kind * 2 + i) * DECO, top + land * DECO))
+    #  the world (make_world.py), to the right of all that: the sheet is 1024 across, and src/atlas.rs says where each picture of it is
+    import make_world
+    pictures = make_world.everything()
+    spots, deep = make_world.pack(pictures, 256, 768)
+    whole = Image.new("RGBA", (1024, max(sheet.height, deep)), (0, 0, 0, 0))
+    whole.paste(sheet, (0, 0))
+    for name, ims in pictures.items():
+        for im, (x, y, w, h) in zip(ims, spots[name]):
+            whole.paste(im, (x, y))
+    sheet = whole
+    lines = ["//! Where each picture of the world is in peek.png: its left, top, width and height. Written by assets/make_sprites.py; not to be edited.", "",
+             "pub const SHEET_W: f32 = %d.0;" % sheet.width, "pub const SHEET_H: f32 = %d.0;" % sheet.height]
+    for name, rects in spots.items():
+        lines.append("pub const %s: [[f32; 4]; %d] = [%s];" % (name, len(rects), ", ".join("[%d.0, %d.0, %d.0, %d.0]" % r for r in rects)))
+    src = os.path.join(where, "..", "src") if os.path.isdir(os.path.join(where, "..", "src")) else where
+    with open(os.path.join(src, "atlas.rs"), "w") as f:
+        f.write("\n".join(lines) + "\n")
+    print("the sheet is", sheet.size)
     sheet = sheet.resize((sheet.width * SCALE, sheet.height * SCALE), Image.NEAREST)
     out = os.path.join(where, "peek.png")
     sheet.save(out)
@@ -599,7 +1385,7 @@ def main():
 
 
 def icon(where):
-    """vitreus-peekrun.svg, the program's icon: Peek standing on a strip of grass under a blue sky, a fish beside her. Each pixel a square."""
+    """peekrun.svg, the program's icon: Peek standing on a strip of grass under a blue sky, a fish beside her. Each pixel a square."""
     img = picture(POSES[0])
     q, ox, oy = 3.25, 30, 5
     rects = []
@@ -632,7 +1418,7 @@ def icon(where):
   <rect x="12" y="12" width="232" height="232" rx="52" fill="none" stroke="#ffffff" stroke-opacity="0.55" stroke-width="4"/>
 </svg>
 """ % "".join(rects)
-    out = os.path.join(where, "vitreus-peekrun.svg")
+    out = os.path.join(where, "peekrun.svg")
     with open(out, "w") as f:
         f.write(svg)
     print(out)

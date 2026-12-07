@@ -1,6 +1,6 @@
 # Peek Run
 
-An endless side-scroller: Peek, a pixel-art cat girl, runs through six lands eating fish. One program with everything inside it (pictures, typeface, the ground's shader, the songs).
+An endless side-scroller: Peek, a pixel-art cat girl, runs through six lands eating fish. One program with everything inside it (pictures, typeface, the songs).
 
 ## Build and run
 

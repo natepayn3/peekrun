@@ -3,9 +3,22 @@
 use crate::canvas::*;
 use crate::fx::{Particles, Shape};
 use crate::game::{Game, OVER, PLAY};
-use crate::scene::{cd, fish, fract, md, nip, pk, rnd, sd, shark_icon, spark5, star_face, Scene, K};
+use crate::scene::{cd, fract, md, pk, rnd, sd, Scene, K};
 
-static DARK: Col = hex(0x1a1a1a);
+/// How tall the sheet of pictures is, in its own pixels: ten rows of her, 66 each, three of the bite, two of fish, and the critters (see `critter`).
+use crate::atlas::{self as at, SHEET_H, SHEET_W};
+use crate::scene::TILE_PX;
+
+/// A piece of the sheet (its left, top, width and height, in its own pixels), its middle at (x, y): on the view's pixels, one of them to one of
+/// its own, and turned round if `flip`.
+pub fn sprite(c: &mut Canvas, k: &K, x: f32, y: f32, at: [f32; 4], flip: bool) {
+    let dot = k.cs / crate::scene::TILE_PX;
+    let [sx, sy, sw, sh] = at;
+    let left = k.fx0 + ((x - k.fx0) / dot - sw / 2.0).round() * dot;
+    let top = k.fy0 + k.jy + ((y - k.fy0 - k.jy) / dot - sh / 2.0).round() * dot;
+    let (u0, u1) = if flip { (sx + sw, sx) } else { (sx, sx + sw) };
+    c.image(left, top, sw * dot, sh * dot, [u0 / SHEET_W, sy / SHEET_H, u1 / SHEET_W, (sy + sh) / SHEET_H], 1.0);
+}
 
 pub fn draw(c: &mut Canvas, s: &mut Scene, g: &Game, k: &K) {
     backdrop(c, s, g, k);
@@ -20,283 +33,194 @@ pub fn draw(c: &mut Canvas, s: &mut Scene, g: &Game, k: &K) {
     bursts(c, s, g, k);
 }
 
-/// The sky, and what is far away: stars at night, a sun that is a moon by then, clouds and hills going by slower than the ground.
+/// The view, in its own pixels.
+const VIEW: (f32, f32) = (672.0, 374.0);
+
+/// A piece of the sheet, its top left corner at (lx, ly) of the view's own pixels: one of them to one of its own. Turned round if `flip`,
+/// seen through by `alpha`, its colours multiplied by `tint`.
+fn put(c: &mut Canvas, k: &K, lx: f32, ly: f32, r: [f32; 4], flip: bool, alpha: f32, tint: [f32; 3]) {
+    if alpha <= 0.003 || lx + r[2] <= 0.0 || lx >= VIEW.0 || ly + r[3] <= 0.0 || ly >= VIEW.1 {
+        return;
+    }
+    let dot = k.cs / TILE_PX;
+    let (u0, u1) = if flip { (r[0] + r[2], r[0]) } else { (r[0], r[0] + r[2]) };
+    c.image_tint(k.fx0 + lx * dot, k.fy0 + k.jy + ly * dot, r[2] * dot, r[3] * dot, [u0 / SHEET_W, r[1] / SHEET_H, u1 / SHEET_W, (r[1] + r[3]) / SHEET_H], alpha, tint);
+}
+
+/// A part of a picture of the sheet.
+fn sub(r: [f32; 4], x: f32, y: f32, w: f32, h: f32) -> [f32; 4] {
+    [r[0] + x, r[1] + y, w, h]
+}
+
+/// A picture laid over a box of the view (its pixels) again and again, its own corner at (ox, oy).
+fn tile(c: &mut Canvas, k: &K, t: [f32; 4], x0: f32, x1: f32, y0: f32, y1: f32, ox: f32, oy: f32, flip: bool) {
+    let (x0, x1, y0, y1) = (x0.max(0.0), x1.min(VIEW.0), y0.max(0.0), y1.min(VIEW.1));
+    let mut y = y0;
+    while y < y1 {
+        let v = (y - oy).rem_euclid(t[3]);
+        let h = (t[3] - v).min(y1 - y);
+        let mut x = x0;
+        while x < x1 {
+            let u = (x - ox).rem_euclid(t[2]);
+            let w = (t[2] - u).min(x1 - x);
+            put(c, k, x, y, if flip { [t[0] + t[2] - u - w, t[1] + v, w, h] } else { [t[0] + u, t[1] + v, w, h] }, flip, 1.0, [1.0; 3]);
+            x += w;
+        }
+        y += h;
+    }
+}
+
+/// How much of each land's picture of a thing to lay, one over the last, so that together they are whole: `w` how much of each land there is
+/// here, `has` whether the thing is in that land at all.
+fn fades(w: [f32; 6], has: [bool; 6]) -> [f32; 6] {
+    let mut out = [0.0; 6];
+    let mut sum = 0.0;
+    for i in 0..6 {
+        if has[i] && w[i] > 0.004 {
+            sum += w[i];
+            out[i] = w[i] / sum;
+        }
+    }
+    let all = sum.min(1.0);
+    out.map(|a| if a >= 0.999 { all } else { a })
+}
+
+/// The sky, and what is far away: stars at night, a sun that is a moon by then, clouds, mountains and hills going by slower than the ground,
+/// and nearer a line of trees or what the land has instead. Pictures of the sheet, all of it (assets/make_world.py), laid on the view's own
+/// pixels; the sky is bands of colour with wisps across it.
 fn backdrop(c: &mut Canvas, _s: &Scene, _g: &Game, k: &K) {
-    let K { cs, u, fx0, fy0, fw, fh, jy, time, cam, nt, bi, .. } = *k;
-    c.rect(fx0, fy0 + jy, fw, fh, 0.0, Paint::Linear([fx0, fy0], [fx0, fy0 + fh], &[(0.0, k.sky_a), (1.0, k.sky_b)]));
+    let K { cs, fx0, fy0, fw, jy, time, cam, nt, bi, .. } = *k;
+    let px = TILE_PX;
+    let dot = cs / px;
+    let (vw, vh) = VIEW;
+    let band = |c: &mut Canvas, ly: f32, h: f32, col: Col| c.rect(fx0, fy0 + jy + ly * dot, fw, h * dot, 0.0, col);
+    for i in 0..12 {
+        let f = i as f32;
+        let y = (f * vh / 12.0).round();
+        band(c, y, ((f + 1.0) * vh / 12.0).round() - y, mix(k.sky_a, k.sky_b, f / 11.0));
+    }
+    //  wisps: long thin streaks, a few pixels deep, drifting
+    let open = (1.0 - bi[3] - bi[4]).clamp(0.0, 1.0);
+    for i in 0..10 {
+        let f = i as f32;
+        let wx = ((md(f * 97.0 + 60.0 * rnd(f + 500.0) - cam * 1.1 - time * 1.5, vw + 300.0)) - 200.0).round();
+        let wy = (40.0 + 21.0 * f + 12.0 * rnd(f + 510.0)).round();
+        let len = (90.0 + 110.0 * rnd(f + 520.0)).round();
+        let col = mix(mix(k.sky_a, k.sky_b, (wy / vh + 0.25).min(1.0)), WHITE, 0.16 * open + 0.05);
+        for (dx, dy, w) in [(0.0, 0.0, len), (14.0, -2.0, len * 0.6), (-10.0, 2.0, len * 0.75), (30.0, 4.0, len * 0.35)] {
+            c.rect(fx0 + (wx + dx) * dot, fy0 + jy + (wy + dy) * dot, w.round() * dot, 2.0 * dot, 0.0, col);
+        }
+    }
     for i in 0..16 {
         let f = i as f32;
-        c.ellipse(fx0 + rnd(f * 3.0 + 1.0) * fw, fy0 + rnd(f * 3.0 + 2.0) * fh * 0.55 + jy, (1.2 + 1.6 * rnd(f * 3.0 + 3.0)) * u, WHITE.o(nt * (1.0 - bi[3]) * (0.5 + 0.4 * sd(time * 90.0 + f * 70.0))));
+        let o = nt * (1.0 - bi[3]) * (0.5 + 0.4 * sd(time * 90.0 + f * 70.0));
+        let big = if rnd(f * 3.0 + 3.0) > 0.7 { 2.0 } else { 1.0 };
+        c.rect(fx0 + (rnd(f * 3.0 + 1.0) * vw).round() * dot, fy0 + jy + (rnd(f * 3.0 + 2.0) * vh * 0.55).round() * dot, big * dot, big * dot, 0.0, WHITE.o(o));
     }
-    let open = (1.0 - bi[3] - bi[4]).clamp(0.0, 1.0);
-    let (sunx, suny) = (fx0 + 14.6 * cs, fy0 + 1.9 * cs + jy);
-    c.ellipse(sunx, suny, 0.95 * cs, mix(hex(0xffe08a), hex(0xf4f6ff), nt).o(0.9 * open * (1.0 - 0.4 * bi[5])));
-    c.ellipse(fx0 + 14.95 * cs, fy0 + 1.7 * cs + jy, 0.8 * cs, k.sky_a.o(nt * open * 1.0));
-    let foot = fy0 + fh + jy;
+    //  how much of each land is here, and the night on what is far off
+    let lands = [(1.0 - bi[1] - bi[2] - bi[3] - bi[4] - bi[5]).clamp(0.0, 1.0), bi[1], bi[2], bi[3], bi[4], bi[5]];
+    let nk = nt * open;
+    let night = [1.0 - 0.55 * nk, 1.0 - 0.48 * nk, 1.0 - 0.25 * nk];
+    let plain = [1.0; 3];
+    let at_x = |t: f32| (t * px).round();
+
+    let (sunx, suny) = (at_x(14.6), at_x(1.9));
+    let sun_o = 0.95 * open * (1.0 - 0.4 * bi[5]);
+    put(c, k, sunx - 36.0, suny - 36.0, at::SUN[0], false, sun_o * (1.0 - 2.0 * nt).clamp(0.0, 1.0), plain);
+    put(c, k, sunx - 36.0, suny - 36.0, at::MOON[0], false, sun_o * (2.0 * nt - 1.0).clamp(0.0, 1.0), plain);
 
     //  the city: a low sun in bands, and towers far off with lit floors and a light that blinks on each mast
     if bi[4] > 0.01 {
-        c.push_alpha(bi[4]);
-        c.ellipse(fx0 + 12.6 * cs, fy0 + 3.6 * cs + jy, 2.0 * cs, Paint::Linear([fx0, fy0 + 1.6 * cs], [fx0, fy0 + 5.6 * cs], &[(0.0, hex(0xffe14a)), (1.0, hex(0xff2bd6))]));
-        for i in 0..6 {
-            let f = i as f32;
-            c.rect(fx0 + 10.4 * cs, fy0 + (3.5 + 0.36 * f) * cs + jy, 4.4 * cs, (0.05 + 0.035 * f) * cs, 0.0, mix(k.sky_a, k.sky_b, 0.36 + 0.036 * f));
-        }
-        let tc = mix(hex(0x1a1244), k.sky_b, 0.3);
+        put(c, k, at_x(12.6) - 75.0, at_x(3.6) - 75.0, at::CITY_SUN[0], false, bi[4], plain);
         for i in 0..11 {
             let f = i as f32;
-            let tx = fx0 + (md(f * 2.7 + 1.2 * rnd(f + 400.0) - cam * 0.12, 29.7) - 3.0) * cs;
-            let tw = (1.1 + 1.1 * rnd(f + 410.0)) * cs;
-            let th = (2.6 + 3.6 * rnd(f + 420.0)) * cs;
-            c.rect(tx, foot - th, tw, th, 0.0, tc);
-            c.rect(tx, foot - th, 0.12 * tw, th, 0.0, WHITE.o(0.05));
-            for r in 0..6 {
-                let rf = r as f32;
-                if (0.5 + 0.52 * rf) * cs < th {
-                    c.rect(tx + 0.14 * tw, foot - th + (0.3 + 0.52 * rf) * cs, 0.72 * tw * (0.5 + 0.5 * rnd(f * 7.0 + rf + 430.0)), 0.1 * cs, 0.0, pk((i + r) % 3, [k.neon_a, k.neon_b, hex(0xffe14a)]).o(0.3 + 0.25 * rnd(f * 5.0 + rf + 440.0)));
-                }
-            }
-            if i % 2 == 0 {
-                c.line(tx + 0.5 * tw, foot - th, tx + 0.5 * tw, foot - th - 0.5 * cs, 1.5 * u, tc);
-                c.ellipse(tx + 0.5 * tw, foot - th - 0.5 * cs, 0.05 * cs, hex(0xff4d5e).o(0.3 + 0.7 * (sd(time * 200.0 + f * 70.0) * 4.0).clamp(0.0, 1.0)));
-            }
+            let r = at::FAR_TOWER[(i % 3) * 2 + if fract(time * 0.8 + f * 0.37) < 0.5 { 1 } else { 0 }];
+            put(c, k, at_x(md(f * 2.7 + 1.2 * rnd(f + 400.0) - cam * 0.12, 29.7) - 3.0), vh - r[3], r, false, bi[4], plain);
         }
-        c.pop_alpha();
     }
-    //  mountains, far off and slow: peaks with snow on them (more of it over the ice), flat-topped mesas over the desert
-    if bi[3] + bi[4] < 0.99 {
-        c.push_alpha(open);
-        for i in 0..6 {
-            let f = i as f32;
-            let mx = fx0 + (md(f * 5.6 - cam * 0.07, 33.6) - 6.0) * cs;
-            let mh = (4.7 + 2.3 * rnd(f + 90.0)) * cs;
-            let mw = (3.3 + 1.3 * rnd(f + 95.0)) * cs;
-            let peak = 1.0 - bi[2];
-            c.fill(Pa::at(mx, foot).m(-mw, 0.0).l(-0.12 * mw, -mh).l(0.1 * mw, -0.97 * mh).l(0.01 * mw, -0.55 * mh).l(0.26 * mw, 0.0).z(), k.mntc.o(peak));
-            c.fill(Pa::at(mx, foot).m(0.1 * mw, -0.97 * mh).l(mw, 0.0).l(0.22 * mw, 0.0).l(-0.02 * mw, -0.55 * mh).z(), mix(k.mntc, BLACK, 0.1).o(peak));
-            c.fill(Pa::at(mx, foot).m(-0.12 * mw, -mh).l(0.1 * mw, -0.97 * mh).l(0.34 * mw, -0.68 * mh).l(0.14 * mw, -0.78 * mh).l(0.0, -0.66 * mh).l(-0.16 * mw, -0.79 * mh).l(-0.36 * mw, -0.7 * mh).z(), WHITE.o((0.7 + 0.3 * bi[1]) * peak * (1.0 - bi[5]) * 0.8));
-            //  a ridge down its dark side
-            c.stroke(Pa::at(mx, foot).m(0.1 * mw, -0.97 * mh).l(0.3 * mw, -0.6 * mh).l(0.4 * mw, -0.34 * mh).l(0.62 * mw, 0.0), 0.05 * cs, BLACK.o(0.1 * peak));
-            if bi[2] > 0.003 {
-                c.fill(Pa::at(mx, foot).m(-mw, 0.0).l(-0.72 * mw, -0.6 * mh).l(-0.2 * mw, -0.6 * mh).l(-0.12 * mw, -0.7 * mh).l(0.5 * mw, -0.7 * mh).l(0.74 * mw, -0.52 * mh).l(mw, 0.0).z(), k.mntc.o(bi[2]));
-                c.line(mx - 0.76 * mw, foot - 0.46 * mh, mx + 0.78 * mw, foot - 0.46 * mh, 0.1 * cs, WHITE.o(0.16 * bi[2]));
-                c.line(mx - 0.86 * mw, foot - 0.3 * mh, mx + 0.88 * mw, foot - 0.3 * mh, 0.16 * cs, BLACK.o(0.1 * bi[2]));
-            }
+    //  mountains, far off and slow: peaks with snow on them (more of it over the ice, none in the wasteland), flat-topped mesas over the desert
+    let mf = fades(lands, [true, true, true, false, false, true]);
+    for i in 0..6 {
+        let f = i as f32;
+        let mx = at_x(md(f * 5.6 - cam * 0.07, 33.6) - 6.0);
+        let drop = ((1.0 - rnd(f + 90.0)) * 76.0).round();
+        for (land, pic) in [(0, 0), (1, 1), (2, 2), (5, 3)] {
+            let r = at::MOUNTAIN[pic];
+            put(c, k, mx - r[2] / 2.0, vh - r[3] + drop, r, i % 2 == 1, mf[land], night);
         }
-        for i in 0..5 {
-            let f = i as f32;
-            let cx = fx0 + (md(f * 5.3 + 2.0 - cam * 0.12, 25.0) - 3.5) * cs;
-            let cy = fy0 + (1.0 + 1.1 * rnd(f + 40.0) + (i % 2) as f32 * 1.3) * cs + jy;
-            let cc = WHITE.o(0.3 * (1.0 - 0.55 * nt));
-            c.oval(cx, cy, 0.55 * cs * 1.9, 0.55 * cs * 0.62, cc);
-            c.ellipse(cx - 0.35 * cs, cy - 0.3 * cs, 0.42 * cs, cc);
-            c.ellipse(cx + 0.3 * cs, cy - 0.38 * cs, 0.5 * cs, cc);
-        }
-        c.pop_alpha();
     }
+    for i in 0..5 {
+        let f = i as f32;
+        let r = at::CLOUD[i % 2];
+        put(c, k, at_x(md(f * 5.3 + 2.0 - cam * 0.12, 25.0) - 3.5) - 48.0, at_x(1.0 + 1.1 * rnd(f + 40.0) + (i % 2) as f32 * 1.3) - 30.0, r, false, 0.34 * (1.0 - 0.55 * nt) * open, plain);
+    }
+    let hf = fades(lands, [true; 6]);
     for i in 0..7 {
         let f = i as f32;
-        let hx = fx0 + (md(f * 4.4 - cam * 0.3, 30.8) - 6.0) * cs;
-        let hr = (2.4 + 1.8 * rnd(f + 70.0)) * cs;
-        let hy = fy0 + fh + 0.6 * cs + jy;
-        c.oval(hx, hy, hr * 1.25, hr, k.hill);
-        //  light on its shoulder, and on its slopes clumps of bushes (drifts of snow; scrub; boulders)
-        c.oval(hx - 0.3 * hr, hy - 0.72 * hr, 0.34 * hr * 1.7, 0.34 * hr * 0.5, WHITE.o(0.09 + 0.12 * bi[1]));
-        let bc = mix(mix(mix(mix(k.hill, BLACK, 0.14), WHITE, 0.6 * bi[1]), hex(0x8a5a2a), 0.3 * bi[2]), BLACK, 0.35 * bi[3]);
-        for b in 0..5 {
-            let n = f * 11.0 + b as f32 * 3.0;
-            let a = 215.0 + 110.0 * rnd(n + 200.0);
-            let d = 0.62 + 0.3 * rnd(n + 201.0);
-            let q = (0.13 + 0.12 * rnd(n + 202.0)) * cs;
-            let (bx, by) = (hx + 1.25 * d * hr * cd(a), hy + d * hr * sd(a));
-            c.oval(bx, by, q * 1.5, q, bc);
-            c.oval(bx - 0.3 * q, by - 0.3 * q, 0.5 * q * 1.5, 0.5 * q, WHITE.o(0.1 + 0.3 * bi[1]));
+        let hx = at_x(md(f * 4.4 - cam * 0.3, 30.8) - 6.0);
+        let top = vh + (0.6 * px - (2.4 + 1.8 * rnd(f + 70.0)) * px).round();
+        for land in 0..6 {
+            let r = at::HILL[land];
+            put(c, k, hx - r[2] / 2.0, top, r, i % 2 == 1, hf[land], night);
         }
     }
 
     //  a line of trees nearer by, their feet behind the ground: round ones over the meadow, firs with snow on them over the ice, tall
-    //  cactuses over the desert
+    //  cactuses over the desert; in the cave a spike of rock from the floor and one from the roof; in the city dark towers, a sign down the
+    //  side of each that flickers; in the wasteland the bones of giants, every third one a horned skull on its neck, the others ribs
     for i in 0..9 {
         let f = i as f32;
-        let tx = fx0 + (md(f * 3.1 + 1.4 * rnd(f + 120.0) - cam * 0.45, 27.9) - 4.0) * cs;
-        let th = (3.5 + 2.3 * rnd(f + 130.0)) * cs;
-        let tq = (0.8 + 0.35 * rnd(f + 140.0)) * cs;
-        let all = bi[1] + bi[2] + bi[3] + bi[4] + bi[5];
-        if all < 0.99 {
-            c.push_alpha((1.0 - all).clamp(0.0, 1.0));
-            c.rect(tx - 0.14 * cs, foot - th, 0.28 * cs, th, 0.0, k.trunkc);
-            c.line(tx, foot - th * 0.7, tx + 0.5 * tq, foot - th * 0.7 - 0.5 * tq, 0.12 * cs, k.trunkc);
-            c.ellipse(tx - 0.55 * tq, foot - th - 0.1 * tq, 0.75 * tq, k.leafd);
-            c.ellipse(tx + 0.6 * tq, foot - th - 0.05 * tq, 0.7 * tq, k.leafd);
-            c.ellipse(tx, foot - th - 0.55 * tq, 0.95 * tq, k.leafc);
-            c.ellipse(tx - 0.3 * tq, foot - th - 0.85 * tq, 0.4 * tq, WHITE.o(0.18));
-            c.pop_alpha();
-        }
-        if bi[1] > 0.01 {
-            c.push_alpha(bi[1]);
-            c.rect(tx - 0.12 * cs, foot - th, 0.24 * cs, th, 0.0, k.trunkc);
-            for n in 0..3 {
-                let nf = n as f32;
-                let y = foot - th - (1.9 - 0.75 * nf) * tq;
-                c.fill(Pa::at(tx, y).m(-(0.55 + 0.3 * nf) * tq, 1.1 * tq).l(0.0, 0.0).l((0.55 + 0.3 * nf) * tq, 1.1 * tq).z(), k.firc);
-                c.fill(Pa::at(tx, y).m(-(0.22 + 0.12 * nf) * tq, 0.44 * tq).l(0.0, 0.0).l((0.22 + 0.12 * nf) * tq, 0.44 * tq).l(0.1 * tq, 0.34 * tq).l(0.0, 0.46 * tq).l(-0.1 * tq, 0.34 * tq).z(), WHITE.o(0.9));
-            }
-            c.pop_alpha();
-        }
-        if bi[2] > 0.01 {
-            c.push_alpha(bi[2]);
-            c.rect(tx - 0.2 * cs, foot - th - 0.4 * tq, 0.4 * cs, th + 0.4 * tq, 0.2 * cs, k.cacf);
-            c.stroke(Pa::at(tx, foot - th + 0.5 * tq).m(0.0, 0.0).l(-0.6 * tq, 0.0).l(-0.6 * tq, -0.7 * tq), 0.24 * cs, k.cacf);
-            c.stroke(Pa::at(tx, foot - th + 0.9 * tq).m(0.0, 0.0).l(0.6 * tq, 0.0).l(0.6 * tq, -0.9 * tq), 0.24 * cs, k.cacf);
-            c.rect(tx - 0.1 * cs, foot - th - 0.3 * tq, 0.06 * cs, th, 0.03 * cs, WHITE.o(0.18));
-            c.pop_alpha();
-        }
-        //  the cave: a spike of rock from the floor and one from the roof, a paler face on each
-        if bi[3] > 0.01 {
-            c.push_alpha(bi[3]);
-            c.fill(Pa::at(tx, foot).m(-0.75 * tq, 0.0).l(-0.08 * tq, -0.95 * th).l(0.08 * tq, -0.98 * th).l(0.8 * tq, 0.0).z(), k.rockf);
-            c.fill(Pa::at(tx, foot).m(-0.75 * tq, 0.0).l(-0.08 * tq, -0.95 * th).l(-0.05 * tq, 0.0).z(), WHITE.o(0.07));
-            c.fill(Pa::at(tx + 1.3 * cs, fy0 + jy).m(-0.7 * tq, 0.0).l(-0.05 * tq, 0.62 * th).l(0.06 * tq, 0.6 * th).l(0.7 * tq, 0.0).z(), k.rockf);
-            c.fill(Pa::at(tx + 1.3 * cs, fy0 + jy).m(-0.7 * tq, 0.0).l(-0.05 * tq, 0.62 * th).l(-0.1 * tq, 0.0).z(), WHITE.o(0.07));
-            c.pop_alpha();
-        }
-
-        //  the city, nearer: dark towers, a sign down the side of each that flickers, lit windows, a rail of light along the roof
-        let ch = (3.6 + 3.0 * rnd(f + 130.0)) * cs;
-        let cw = (1.5 + 0.9 * rnd(f + 140.0)) * cs;
-        let cc = pk(i % 3, [k.neon_a, k.neon_b, hex(0xffe14a)]);
-        if bi[4] > 0.01 {
-            c.push_alpha(bi[4]);
-            c.rect(tx - cw / 2.0, foot - ch, cw, ch, 0.0, hex(0x0d0a24));
-            c.rect(tx - cw / 2.0, foot - ch, cw, 0.07 * cs, 0.0, cc.o(0.8));
-            c.rect(tx - cw / 2.0 - 0.05 * cs, foot - ch - 0.05 * cs, cw + 0.1 * cs, 0.2 * cs, 0.0, cc.o(0.14));
-            for r in 0..5 {
-                for n in 0..3 {
-                    let lit = rnd(f * 31.0 + r as f32 * 5.0 + n as f32) < 0.55;
-                    c.rect(tx - 0.36 * cw + n as f32 * 0.2 * cw, foot - ch + (0.45 + 0.62 * r as f32) * cs, 0.13 * cw, 0.26 * cs, 0.0, (if lit { hex(0xffe9a8) } else { hex(0x2a2550) }).o(0.75));
-                }
-            }
-            c.rect(tx + 0.3 * cw, foot - ch + 0.4 * cs, 0.14 * cw, 2.2 * cs, 0.03 * cs, cc.o(0.55 + 0.4 * (sd(time * 130.0 + f * 77.0) * 6.0 + 5.2).clamp(0.0, 1.0)));
-            c.rect(tx + 0.3 * cw - 0.08 * cs, foot - ch + 0.32 * cs, 0.14 * cw + 0.16 * cs, 2.36 * cs, 0.08 * cs, cc.o(0.16));
-            c.pop_alpha();
-        }
-        //  the wasteland: the bones of giants. Every third one a horned skull on its neck, the others ribs standing out of the ground
-        if bi[5] > 0.01 && i % 3 == 0 {
-            c.push_alpha(bi[5]);
-            let q = 1.25 * cw;
-            let y = foot - 0.72 * ch;
-            let (bonec, boned) = (k.bonec, k.boned);
-            //  its neck: knuckles of spine, down into the ground
-            for v in 0..7 {
-                let vf = v as f32;
-                c.oval(tx - 0.5 * q - 0.06 * vf * q, y + (0.3 + 0.36 * vf) * q, 0.2 * q * 1.25, 0.2 * q * 0.8, boned);
-                c.oval(tx - 0.5 * q - 0.06 * vf * q, y + (0.27 + 0.36 * vf) * q, 0.15 * q * 1.25, 0.15 * q * 0.7, bonec);
-            }
-            //  horns, sweeping back and up
-            c.stroke(Pa::at(tx, y).m(-0.45 * q, -0.5 * q).c(-1.15 * q, -1.5 * q, -1.3 * q, -0.6 * q), 0.2 * q, boned);
-            c.stroke(Pa::at(tx, y).m(0.1 * q, -0.62 * q).c(-0.35 * q, -1.75 * q, -0.75 * q, -0.95 * q), 0.2 * q, bonec);
-            //  the skull: a long head with a snout, a brow ridge, a dark eye and nostril, cracks, and fangs along its jaw
-            c.fill(Pa::at(tx, y).m(-0.8 * q, 0.1 * q).c(-0.2 * q, -0.72 * q, -0.85 * q, -0.7 * q).c(1.25 * q, -0.12 * q, 0.6 * q, -0.75 * q).c(1.2 * q, 0.3 * q, 1.42 * q, 0.1 * q).l(0.1 * q, 0.34 * q).c(-0.8 * q, 0.1 * q, -0.5 * q, 0.5 * q).z(), bonec);
-            c.fill(Pa::at(tx, y).m(-0.8 * q, 0.1 * q).c(-0.5 * q, 0.42 * q, -0.75 * q, 0.34 * q).l(0.1 * q, 0.34 * q).l(1.2 * q, 0.3 * q).c(0.2 * q, 0.12 * q, 0.9 * q, 0.16 * q).z(), boned.o(0.55));
-            c.oval(tx - 0.02 * q, y - 0.2 * q, 0.25 * q * 1.2, 0.25 * q * 0.9, hex(0x2a1e18));
-            c.ellipse(tx + 0.02 * q, y - 0.17 * q, 0.07 * q, hex(0xff8a3a).o(0.35 + 0.3 * sd(time * 90.0 + f * 50.0)));
-            c.stroke(Pa::at(tx, y).m(-0.36 * q, -0.44 * q).c(0.36 * q, -0.4 * q, 0.0, -0.6 * q), 0.09 * q, boned);
-            c.oval(tx + 1.02 * q, y - 0.06 * q, 0.08 * q * 1.4, 0.08 * q * 0.8, hex(0x2a1e18));
-            c.stroke(Pa::at(tx, y).m(0.35 * q, -0.52 * q).l(0.5 * q, -0.3 * q).l(0.42 * q, -0.16 * q).l(0.6 * q, 0.0), 1.6 * u, boned);
-            for n in 0..8 {
-                let nf = n as f32;
-                c.fill(Pa::at(tx + (0.16 + 0.135 * nf) * q, y + 0.32 * q).m(-0.055 * q, 0.0).l(0.055 * q, 0.0).l(0.0, (0.3 - 0.022 * (nf - 6.0).abs() - 0.1 * (n % 2) as f32) * q).z(), bonec);
-            }
-            //  its lower jaw, fallen open
-            c.fill(Pa::at(tx, y).m(-0.55 * q, 0.5 * q).c(1.1 * q, 0.95 * q, 0.3 * q, 0.62 * q).c(-0.45 * q, 0.8 * q, 0.3 * q, 1.0 * q).z(), boned);
-            for n in 0..6 {
-                let nf = n as f32;
-                c.fill(Pa::at(tx + (0.1 + 0.16 * nf) * q, y + (0.66 + 0.045 * nf) * q).m(-0.05 * q, 0.0).l(0.05 * q, 0.0).l(0.01 * q, -0.2 * q).z(), bonec);
-            }
-            c.pop_alpha();
-        }
-        if bi[5] > 0.01 && i % 3 != 0 {
-            c.push_alpha(bi[5]);
-            for r in 0..4 {
-                let rf = r as f32;
-                let rx = tx + (rf - 1.5) * 0.62 * cs;
-                let rh = ch * (0.95 - 0.12 * (rf - 1.5).abs());
-                c.stroke(Pa::at(rx, foot).m(0.0, 0.0).c(1.1 * cs, -rh, -1.3 * cs, -0.95 * rh), (0.3 - 0.02 * rf) * cs, k.boned);
-                c.stroke(Pa::at(rx - 0.05 * cs, foot).m(0.0, 0.0).c(1.1 * cs, -rh, -1.3 * cs, -0.95 * rh), (0.17 - 0.012 * rf) * cs, k.bonec);
-                c.ellipse(rx + 1.1 * cs, foot - rh, 0.1 * cs, k.bonec);
-            }
-            c.pop_alpha();
-        }
+        let tx = at_x(md(f * 3.1 + 1.4 * rnd(f + 120.0) - cam * 0.45, 27.9) - 4.0);
+        let size = if rnd(f + 130.0) > 0.5 { 0 } else { 1 };
+        let drop = (rnd(f + 140.0) * 22.0).round();
+        let stand = |c: &mut Canvas, r: [f32; 4], alpha: f32, tint: [f32; 3]| put(c, k, tx - (r[2] / 2.0).floor(), vh - r[3] + drop, r, i % 2 == 1, alpha, tint);
+        stand(c, at::TREE[size], lands[0], night);
+        stand(c, at::FIR[size], bi[1], night);
+        stand(c, at::SAGUARO[size], bi[2], night);
+        stand(c, at::SPIKE_UP[size], bi[3], plain);
+        put(c, k, tx + at_x(1.3) - 30.0, 14.0, at::SPIKE_DOWN[size], false, bi[3], plain);
+        let dim = (sd(time * 130.0 + f * 77.0) * 6.0 + 5.2) < 0.5;
+        stand(c, at::TOWER[(i % 2) * 2 + dim as usize], bi[4], plain);
+        stand(c, if i % 3 == 0 { at::SKULL[0] } else { at::RIBS[0] }, bi[5], night);
     }
 
-    //  the wasteland, nearer than its bones: what was raised here. Standing stones, a sign cut in each that still glows (a cross
-    //  upside down, an eye in a triangle) over lines of writing; between them crosses of black wood set upside down, leaning; and
-    //  round the sun a ring and a triangle
+    //  the wasteland, nearer than its bones: what was raised here. Standing stones, a sign cut in each that still glows and falters; between
+    //  them crosses of black wood set upside down, leaning; and round the sun a ring and a triangle
     if bi[5] > 0.01 {
-        c.push_alpha(0.55 * bi[5]);
-        c.ring(sunx, suny, 1.55 * cs, 1.55 * cs, 0.07 * cs, hex(0x3a1410));
-        c.stroke(Pa::at(sunx, suny).m(-1.34 * cs, -0.78 * cs).l(1.34 * cs, -0.78 * cs).l(0.0, 1.55 * cs).z(), 0.06 * cs, hex(0x3a1410));
-        c.pop_alpha();
-        let red = hex(0xff4a2a);
+        put(c, k, sunx - 62.0, suny - 62.0, at::SIGIL[0], false, 0.55 * bi[5], plain);
         for o in 0..6 {
             let f = o as f32;
-            let ox = fx0 + (md(f * 5.3 + 2.0 * rnd(f + 300.0) - cam * 0.55, 31.8) - 3.0) * cs;
-            let oh = (7.0 + 1.3 * rnd(f + 310.0)) * cs;
-            let oy = foot - oh + 1.5 * cs; // the middle of its sign
-            let og = 0.5 + 0.35 * sd(time * 70.0 + f * 47.0); // which glows, and falters
-            c.push_alpha(bi[5]);
-            if o % 2 == 0 {
-                c.fill(Pa::at(ox, foot).m(-0.62 * cs, 0.0).l(-0.5 * cs, -oh + 0.3 * cs).l(-0.1 * cs, -oh).l(0.45 * cs, -oh + 0.2 * cs).l(0.6 * cs, 0.0).z(), k.stonec);
-                c.fill(Pa::at(ox, foot).m(-0.62 * cs, 0.0).l(-0.5 * cs, -oh + 0.3 * cs).l(-0.1 * cs, -oh).l(-0.22 * cs, 0.0).z(), WHITE.o(0.08));
-                c.push_alpha(og);
-                if o % 4 == 0 {
-                    c.line(ox, oy - 0.75 * cs, ox, oy + 0.75 * cs, 0.11 * cs, red);
-                    c.line(ox - 0.34 * cs, oy + 0.32 * cs, ox + 0.34 * cs, oy + 0.32 * cs, 0.11 * cs, red);
-                } else {
-                    c.stroke(Pa::at(ox, oy).m(-0.4 * cs, -0.45 * cs).l(0.4 * cs, -0.45 * cs).l(0.0, 0.6 * cs).z(), 0.08 * cs, red);
-                    c.ring(ox, oy - 0.18 * cs, 0.15 * cs * 1.5, 0.15 * cs * 0.8, 0.05 * cs, red);
-                    c.ellipse(ox, oy - 0.18 * cs, 0.05 * cs, red);
-                }
-                c.pop_alpha();
-                for n in 0..4 {
-                    let y = oy + (1.3 + 0.32 * n as f32) * cs;
-                    let r = 0.3 * rnd(f * 7.0 + n as f32);
-                    c.line(ox - 0.32 * cs, y, ox + (r - 0.02) * cs, y, 0.05 * cs, red.o(0.45 * og));
-                    c.line(ox + (r + 0.08) * cs, y, ox + 0.32 * cs, y, 0.05 * cs, red.o(0.45 * og));
-                }
+            let ox = at_x(md(f * 5.3 + 2.0 * rnd(f + 300.0) - cam * 0.55, 31.8) - 3.0);
+            let drop = (rnd(f + 310.0) * 40.0).round();
+            let (r, flip) = if o % 2 == 0 {
+                (at::STONE[(if o % 4 == 0 { 0 } else { 2 }) + (sd(time * 70.0 + f * 47.0) < -0.3) as usize], false)
             } else {
-                c.push_rot(ox, foot, (rnd(f + 320.0) - 0.5) * 14.0);
-                c.rect(ox - 0.17 * cs, foot - oh, 0.34 * cs, oh, 0.0, k.woodc);
-                c.rect(ox - 0.95 * cs, foot - 0.62 * oh, 1.9 * cs, 0.32 * cs, 0.0, k.woodc);
-                c.rect(ox - 0.17 * cs, foot - oh, 0.1 * cs, oh, 0.0, WHITE.o(0.07));
-                if o % 4 == 3 {
-                    c.ring(ox, foot - 0.62 * oh + 0.16 * cs, 0.55 * cs, 0.55 * cs, 0.07 * cs, k.woodc);
-                }
-                c.pop();
-            }
-            c.pop_alpha();
+                (at::CROSS[(o % 4 == 3) as usize], rnd(f + 320.0) < 0.5)
+            };
+            put(c, k, ox - (r[2] / 2.0).floor(), vh - r[3] + drop, r, flip, bi[5], night);
         }
     }
 
     //  the cave's roof, nearer: rock with teeth, and under everything the lava's light and the lava itself, down in the pits
     if bi[3] > 0.01 {
         c.push_alpha(bi[3]);
-        c.rect(fx0, fy0 + fh - 4.0 * cs + jy, fw, 4.0 * cs, 0.0, Paint::Linear([fx0, fy0 + fh - 4.0 * cs], [fx0, fy0 + fh], &[(0.0, mix(k.sky_a, k.sky_b, 0.6)), (1.0, mix(k.sky_b, k.lavc, 0.5 + 0.06 * sd(time * 110.0)))]));
-        c.rect(fx0, fy0 + jy, fw, 0.42 * cs, 0.0, k.soil_c);
+        let glow = mix(k.sky_b, k.lavc, 0.5);
+        for i in 0..6 {
+            let f = i as f32;
+            band(c, vh - 150.0 + f * 25.0, 25.0, mix(mix(k.sky_a, k.sky_b, 0.6), glow, (f + if fract(time * 1.5) < 0.5 { 0.0 } else { 0.3 }) / 5.3));
+        }
+        band(c, 0.0, 16.0, hex(0x2e222c));
         for i in 0..16 {
             let f = i as f32;
-            let x = fx0 + (md(f * 1.55 + 0.9 * rnd(f + 300.0) - cam * 0.8, 24.8) - 3.0) * cs;
-            let l = (0.35 + 1.25 * rnd(f + 310.0) * rnd(f + 311.0)) * cs;
-            let w = (0.26 + 0.2 * rnd(f + 320.0)) * cs;
-            let y = fy0 + 0.4 * cs + jy;
-            c.fill(Pa::at(x, y).m(-w, 0.0).l(-0.04 * cs, l).l(0.04 * cs, l).l(w, 0.0).z(), k.soil_c);
-            c.fill(Pa::at(x, y).m(-w, 0.0).l(-0.04 * cs, l).l(-0.3 * w, 0.0).z(), WHITE.o(0.08));
+            let l = rnd(f + 310.0) * rnd(f + 311.0);
+            let r = at::TOOTH[if l > 0.45 { 0 } else if l > 0.15 { 1 } else { 2 }];
+            put(c, k, at_x(md(f * 1.55 + 0.9 * rnd(f + 300.0) - cam * 0.8, 24.8) - 3.0) - (r[2] / 2.0).floor(), 15.0, r, false, bi[3], plain);
         }
-        c.rect(fx0, fy0 + fh - 0.5 * cs + jy, fw, 0.5 * cs, 0.0, mix(k.lavc, hex(0x7a0c00), 0.3));
-        c.rect(fx0, fy0 + fh - 0.5 * cs + jy, fw, 0.09 * cs, 0.0, k.lavh.o(0.7 + 0.25 * sd(time * 170.0)));
+        band(c, vh - 19.0, 19.0, mix(k.lavc, hex(0x7a0c00), 0.3));
+        band(c, vh - 19.0, 3.0, if fract(time * 2.0) < 0.5 { k.lavh } else { mix(k.lavh, k.lavc, 0.35) });
         for i in 0..9 {
             let t = fract(time * 0.1 + i as f32 * 0.137);
-            c.rect(fx0 + t * fw * 1.1 - 0.05 * fw, fy0 + fh - (0.34 - 0.07 * (i % 3) as f32) * cs + jy, (0.5 + 0.3 * (i % 2) as f32) * cs, 0.05 * cs, 0.025 * cs, k.lavh.o(0.8 * (4.0 * t * (1.0 - t)).clamp(0.0, 1.0)));
+            c.rect(fx0 + (t * vw * 1.1 - 0.05 * vw).round() * dot, fy0 + jy + (vh - 13.0 + 3.0 * (i % 3) as f32) * dot, (18.0 + 12.0 * (i % 2) as f32) * dot, 2.0 * dot, 0.0, k.lavh.o(if t > 0.08 && t < 0.92 { 0.8 } else { 0.0 }));
         }
         c.pop_alpha();
     }
@@ -310,119 +234,78 @@ fn weather(c: &mut Canvas, s: &mut Scene, g: &Game, k: &K) {
     s.em[0].draw(c, &Particles { at: (fx0 + fw / 2.0, fy0 - 6.0), area: (fw * 1.1, 6.0), count: 90, life: (3.0, 6.0), speed: (50.0, 110.0), direction: 100.0, spread: 24.0, size: (3.5 * u, 2.0 * u), colors: (WHITE, hex(0xeaf4ff)), opacity: (0.85, 0.85), ..Default::default() }, time, bio == 1, None);
     s.em[1].draw(c, &Particles { at: (fx0 + fw * 1.05, fy0 + fh * 0.5), area: (6.0, fh * 0.8), count: 16, life: (6.0, 10.0), speed: (25.0, 60.0), direction: 184.0, spread: 30.0, gravity: (0.0, 3.0), size: (3.0 * u, 2.0 * u), colors: (WHITE, hex(0xfff2b0)), opacity: (0.7, 0.7), ..Default::default() }, time, bio == 0 && g.nite < 0.6, None);
     s.em[2].draw(c, &Particles { at: (fx0 + fw * 1.05, fy0 + fh * 0.55), area: (6.0, fh * 0.9), count: 70, life: (1.6, 3.0), speed: (260.0, 480.0), direction: 178.0, spread: 10.0, gravity: (0.0, 25.0), size: (2.6 * u, 1.4 * u), colors: (k.sand, WHITE), opacity: (0.45, 0.45), ..Default::default() }, time, bio == 2, None);
+    //  and when its wind gets up: sand in streaks right across the view, and the air the colour of it
+    if g.wind > 0.01 {
+        c.rect(fx0, fy0 + k.jy, fw, fh, 0.0, k.sand.o(0.14 * g.wind));
+        s.em[13].draw(c, &Particles { at: (fx0 + fw * 1.1, fy0 + fh * 0.5), area: (10.0, fh * 1.1), count: 150, life: (0.5, 0.9), speed: (900.0 * k.cs / 48.0, 1500.0 * k.cs / 48.0), direction: 176.0, spread: 8.0, gravity: (0.0, 30.0), size: (4.0 * u, 3.0 * u), colors: (k.sand, WHITE), opacity: (0.75 * g.wind, 0.75 * g.wind), shape: Shape::Spark, ..Default::default() }, time, true, None);
+    }
     s.em[3].draw(c, &Particles { at: (fx0 + fw / 2.0, fy0 + fh), area: (fw, 6.0), count: 60, life: (1.6, 3.6), speed: (40.0, 150.0), direction: -90.0, spread: 36.0, gravity: (0.0, -30.0), size: (3.4 * u, 1.0 * u), colors: (k.lavh, k.lavc), opacity: (0.9, 0.9), shape: Shape::Spark, ..Default::default() }, time, bio == 3, None);
     s.em[4].draw(c, &Particles { at: (fx0 + fw * 0.55, fy0 - 6.0), area: (fw * 1.2, 6.0), count: 110, life: (0.7, 1.2), speed: (620.0, 860.0), direction: 100.0, spread: 3.0, size: (3.2 * u, 2.4 * u), colors: (k.neon_a, k.neon_b), opacity: (0.55, 0.55), shape: Shape::Spark, ..Default::default() }, time, bio == 4, None);
     s.em[5].draw(c, &Particles { at: (fx0 + fw * 1.05, fy0 + fh * 0.5), area: (6.0, fh), count: 60, life: (2.4, 4.5), speed: (140.0, 300.0), direction: 176.0, spread: 14.0, gravity: (0.0, 12.0), size: (3.0 * u, 1.6 * u), colors: (k.dust, hex(0x6a5c50)), opacity: (0.5, 0.5), ..Default::default() }, time, bio == 5, None);
 }
 
-/// The ground, as ground.wgsl paints it (earth under turf, ice under snow, sandstone under sand, veined rock under a crust…), what grows on
-/// it, and the ledges.
+/// The ground, built of pictures of the sheet (assets/make_world.py): a tile of what it is inside, laid again and again where it is in the
+/// world (so it stays put as the view goes by, and two stretches side by side agree); what lies on it along its top (but not over a pool let
+/// into it); and down each side that stands over lower ground or a pit, its edge. Then what grows on it, and the ledges.
 fn ground(c: &mut Canvas, g: &Game, k: &K) {
     let K { cs, u, fx0, fy0, jy, time, cam, .. } = *k;
-    let soils = [k.soil, k.soil_i, k.soil_s, k.soil_c, k.soil_t, k.soil_w];
-    let tops = [k.grass, k.snow, k.sand, k.crust, k.deck, k.dust];
-    let (neon_a, neon_b, grass) = (k.neon_a, k.neon_b, k.grass);
+    let camp = (cam * TILE_PX).round();
+    let wx = |t: f32| (t * TILE_PX).round() - camp;
+    let wy = |t: f32| ((10.0 - t) * TILE_PX).round();
+    let frame = |b: usize| if b == 3 { ((time * 1.6).floor() % 2.0) as usize } else if b == 4 { ((time * 2.5).floor() % 2.0) as usize } else { 0 };
     for gr in &g.ground {
         let b = gr.b as usize;
         let gx = fx0 + (gr.x as f32 - cam) * cs;
         let gy = fy0 + (10.0 - gr.h as f32) * cs + jy;
         let (gw, id) = (gr.w as f32, gr.id as f32);
-        c.ground(gx, gy - 0.4 * cs, gw * cs + 0.5, (gr.h as f32 + 0.4) * cs + 12.0, [gr.x as f32, cs, b as f32, 0.0], [(gr.l + 16 * gr.r) as f32, gr.h as f32, gr.lx, gr.lw], soils[b], tops[b]);
+        let (x0, x1, top) = (wx(gr.x as f32), wx((gr.x + gr.w) as f32), wy(gr.h as f32));
+        if x1 > 0.0 && x0 < VIEW.0 {
+            tile(c, k, at::FILL[b * 2 + frame(b)], x0, x1, top, VIEW.1, -camp, 0.0, false);
+            if gr.l < gr.h {
+                tile(c, k, at::WALL[b], x0, x0 + 12.0, top + 6.0, if gr.l > 0 { wy(gr.l as f32) } else { VIEW.1 }, x0, 0.0, false);
+            }
+            if gr.r < gr.h {
+                tile(c, k, at::WALL[b], x1 - 12.0, x1, top + 6.0, if gr.r > 0 { wy(gr.r as f32) } else { VIEW.1 }, x1 - 12.0, 0.0, true);
+            }
+            //  what lies on it, in the stretches between its pools
+            let mut from = x0;
+            let pw = gr.lw.abs();
+            if pw > 0.0 {
+                for start in [gr.lx, gr.lx + 3.1].into_iter().take(if gr.lw < 0.0 { 2 } else { 1 }) {
+                    let (a, z) = (wx(gr.x as f32 + start), wx(gr.x as f32 + start + pw));
+                    tile(c, k, at::CAP[b], from, a, top - 8.0, top + 20.0, -camp, top - 8.0, false);
+                    from = z;
+                }
+            }
+            tile(c, k, at::CAP[b], from, x1, top - 8.0, top + 20.0, -camp, top - 8.0, false);
+        }
         if !gr.deco {
             continue;
         }
         //  what grows on it, four things a stretch: a tuft (of grass; of ice; dry; shards of crystal), a bloom on a stalk (a flower; a frost
-        //  flower; a desert one; a mushroom that glows), a lump (a stone; a heap of snow; sandstone; a boulder), a toadstool (in the meadow), spikes
-        //  (of ice; of rock with a hot tip) or a dry bush (in the desert), or a fern (a bare twig; a thorn; a crystal)
+        //  flower; a desert one; a mushroom that glows), a lump (a stone; a heap of snow; sandstone; a boulder), the land's own thing (a
+        //  toadstool; spikes of ice, of hot rock, of bone; a dry bush; a lit sign), or a fern (a bare twig; a thorn; a crystal). Pictures of the
+        //  sheet (make_sprites.py's `deco`), two of each: two sorts of it, or it swaying, or its light flickering.
         for d in 0..4 {
             let df = d as f32;
             let x = gx + (0.35 + (gw - 0.7) * rnd(id * 7.0 + df * 13.0)) * cs;
-            let kind = (rnd(id * 3.0 + df * 5.0) * 5.0).floor() as i32;
-            let q = (0.75 + 0.5 * rnd(id + df * 17.0)) * cs;
-            match kind {
-                0 => {
-                    for n in 0..3 {
-                        let nf = n as f32 - 1.0;
-                        c.line(x + nf * 0.07 * q, gy + 0.03 * cs, x + nf * 0.2 * q, gy - (0.3 - 0.07 * nf.abs()) * q, 2.4 * u, pk(b, [mix(grass, BLACK, 0.22), hex(0xd8f0ff), hex(0xc9a05a), hex(0xff9a3a), neon_a, hex(0x8f7f5e)]));
-                    }
-                }
-                1 => {
-                    c.line(x, gy + 0.03 * cs, x + 0.03 * q, gy - 0.34 * q, 2.0 * u, pk(b, [mix(grass, BLACK, 0.3), hex(0xa9d4f0), hex(0x9a8a4a), hex(0xcfc4d6), hex(0x8a93a3), hex(0xd8cfb8)]));
-                    let (bx, by) = (x + 0.03 * q, gy - 0.38 * q);
-                    c.ellipse(bx, by, 0.13 * q, pk(b, [pk((rnd(id + df) * 3.0).floor() as usize, [hex(0xff8fb8), hex(0xffe08a), WHITE]), hex(0xeaf6ff), hex(0xff9a4a), hex(0x5ef0dc), neon_b, hex(0xe9dfc6)]));
-                    if b == 3 || b == 4 {
-                        let flick = if b == 4 { 0.5 + 0.5 * (sd(time * 260.0 + id * 60.0) * 5.0).clamp(0.0, 1.0) } else { 1.0 };
-                        c.ellipse(bx, by, 0.3 * q, (if b == 4 { neon_b } else { hex(0x5ef0dc) }).o((0.14 + 0.06 * sd(time * 140.0 + id * 30.0)) * flick));
-                    }
-                    c.ellipse(bx, by, 0.055 * q, pk(b, [hex(0xf08a2e), hex(0x7ec8f0), hex(0xffe08a), hex(0xe8fffb), WHITE, hex(0x2a1e18)]));
-                }
-                2 => {
-                    c.clip_rect(x - 0.5 * q, gy - 0.5 * q, q, 0.5 * q + 0.03 * cs, 0.0);
-                    c.oval(x, gy + 0.02 * cs, 0.26 * q * 1.35, 0.26 * q * 0.7, pk(b, [hex(0x9aa0aa), WHITE, hex(0xd9a066), hex(0x54434c), hex(0x3d4760), hex(0xddd3ba)]));
-                    c.oval(x + 0.1 * q, gy + 0.03 * cs, 0.2 * q * 1.2, 0.2 * q * 0.6, BLACK.o(0.12));
-                    c.oval(x - 0.08 * q, gy - 0.05 * cs, 0.1 * q * 1.5, 0.1 * q * 0.6, WHITE.o(0.45));
-                    c.unclip();
-                }
-                3 if b == 0 => {
-                    //  a toadstool: a pale stem, a red cap with spots
-                    c.rect(x - 0.045 * q, gy - 0.2 * q, 0.09 * q, 0.24 * q, 0.03 * q, hex(0xf6ead6));
-                    c.fill(Pa::at(x, gy - 0.18 * q).m(-0.2 * q, 0.0).c(0.2 * q, 0.0, 0.0, -0.36 * q).z(), hex(0xe2483c));
-                    c.ellipse(x - 0.07 * q, gy - 0.25 * q, 0.03 * q, WHITE);
-                    c.ellipse(x + 0.06 * q, gy - 0.23 * q, 0.025 * q, WHITE);
-                    c.ellipse(x + 0.01 * q, gy - 0.31 * q, 0.022 * q, WHITE);
-                }
-                3 if b == 1 || b == 3 || b == 5 => {
-                    //  spikes: of ice, or of rock with a hot tip
-                    for n in 0..3 {
-                        let nf = n as f32 - 1.0;
-                        let sx = x + nf * 0.15 * q;
-                        let sh = (0.5 - 0.17 * nf.abs() - 0.08 * n as f32) * q;
-                        let y = gy + 0.02 * cs;
-                        c.fill(Pa::at(sx, y).m(-0.09 * q, 0.0).l(nf * 0.05 * q, -sh).l(0.09 * q, 0.0).z(), pk(b, [hex(0xcfeaff), hex(0xcfeaff), hex(0xcfeaff), hex(0x4a3640), hex(0xcfeaff), hex(0xe9dfc6)]));
-                        c.fill(Pa::at(sx, y).m(-0.09 * q, 0.0).l(nf * 0.05 * q, -sh).l(-0.02 * q, 0.0).z(), WHITE.o(if b == 3 { 0.12 } else { 0.6 }));
-                        if b == 3 {
-                            c.ellipse(sx + nf * 0.05 * q, y - sh, 0.035 * q, k.lavh.o(0.6 + 0.3 * sd(time * 200.0 + n as f32 * 90.0)));
-                        }
-                    }
-                }
-                3 if b == 4 => {
-                    //  in the city, a small sign on a post, lit
-                    let nc = if (gr.id + d) % 2 == 0 { neon_a } else { neon_b };
-                    c.line(x, gy + 0.02 * cs, x, gy - 0.3 * q, 2.0 * u, hex(0x8a93a3));
-                    c.rectc(x, gy - 0.42 * q, 0.5 * q, 0.26 * q, 0.04 * q, hex(0x10131f));
-                    c.rectc_stroke(x, gy - 0.42 * q, 0.5 * q, 0.26 * q, 0.04 * q, 1.6 * u, nc);
-                    c.line(x - 0.15 * q, gy - 0.46 * q, x + 0.15 * q, gy - 0.46 * q, 1.6 * u, nc.o(0.5 + 0.5 * (sd(time * 300.0 + id * 70.0) * 4.0).clamp(0.0, 1.0)));
-                    c.line(x - 0.15 * q, gy - 0.38 * q, x + 0.06 * q, gy - 0.38 * q, 1.6 * u, WHITE.o(0.7));
-                }
-                3 if b == 2 => {
-                    //  a dry bush
-                    for n in 0..7 {
-                        let a = 200.0 + n as f32 * 23.0;
-                        c.line(x, gy + 0.02 * cs, x + 0.3 * q * cd(a), gy + 0.34 * q * sd(a), 1.6 * u, hex(0x8a6a3a));
-                        c.line(x + 0.18 * q * cd(a), gy + 0.2 * q * sd(a), x + 0.3 * q * cd(a + 12.0), gy + 0.3 * q * sd(a + 12.0), 1.2 * u, hex(0xa8854a));
-                    }
-                }
-                4 => {
-                    //  a fern, its fronds bowing (a bare twig in the snow; a thorn; a crystal that glows)
-                    for n in 0..5 {
-                        let nf = n as f32;
-                        let a = 210.0 + 30.0 * nf + 4.0 * sd(time * 90.0 + id * 40.0 + nf * 50.0) * if b == 0 { 1.0 } else { 0.0 };
-                        let l = (0.44 - 0.07 * (nf - 2.0).abs()) * q * pk(b, [1.0, 0.8, 0.7, 0.75, 0.9, 0.7]);
-                        let col = pk(b, [mix(grass, BLACK, 0.12 + 0.08 * (n % 2) as f32), hex(0x8a7a70), hex(0x9a8a4a), mix(hex(0xff7ad0), hex(0xffd0f0), 0.3 * (n % 2) as f32), if n % 2 == 0 { neon_a } else { neon_b }, hex(0x6e5c48)]);
-                        c.stroke(Pa::at(x, gy + 0.02 * cs).m(0.0, 0.0).c(l * cd(a), l * sd(a), 0.35 * l * cd(a), 1.05 * l * sd(a)), pk(b, [3.0, 1.8, 2.0, 4.5, 1.6, 2.2]) * u, col);
-                    }
-                    if b == 3 {
-                        c.ellipse(x, gy - 0.15 * q, 0.36 * q, hex(0xff7ad0).o(0.12 + 0.05 * sd(time * 120.0 + id * 50.0)));
-                    }
-                }
-                _ => {}
-            }
+            let kind = (rnd(id * 3.0 + df * 5.0) * 5.0).floor().min(4.0);
+            let sort = ((gr.id + d) % 2) as f32;
+            let frame = if kind == 2.0 || (b == 0 && (kind == 1.0 || kind == 3.0)) || (b == 4 && kind == 3.0) {
+                sort
+            } else if b == 3 || b == 4 {
+                (time * 4.0 + id * 0.7 + df).floor() % 2.0
+            } else if b == 1 {
+                0.0
+            } else {
+                (time * 1.5 + id * 0.3 + df * 0.4).floor() % 2.0
+            };
+            piece(c, k, x, gy, -12.0, -23.0, [(kind * 2.0 + frame) * 24.0, 2238.0 + b as f32 * 24.0, 24.0, 24.0]);
         }
     }
     //  ledges
     for l in &g.plats {
         let land = g.biome(l.x) as usize;
-        let lx = fx0 + (l.x - cam) * cs;
         let ly = fy0 + (10.0 - l.y) * cs + jy;
         //  one that slides: its rail, with a stop at each end
         if l.k == 1 {
@@ -432,13 +315,34 @@ fn ground(c: &mut Canvas, g: &Game, k: &K) {
             c.ellipse(ax, ly + 0.25 * cs, 0.08 * cs, rc.o(0.7));
             c.ellipse(bx, ly + 0.25 * cs, 0.08 * cs, rc.o(0.7));
         }
-        c.ground(lx, ly - 0.4 * cs, l.w * cs, 1.4 * cs, [l.x, cs, land as f32, 1.0], [l.id as f32, 0.0, 0.0, 0.0], soils[land], tops[land]);
+        //  the ledge: its two ends, and its middle laid end to end between them
+        let r = at::LEDGE[land];
+        let (x0, wide, top) = (wx(l.x), (l.w * TILE_PX).round().max(24.0), wy(l.y) - 8.0);
+        put(c, k, x0, top, sub(r, 0.0, 0.0, 12.0, r[3]), false, 1.0, [1.0; 3]);
+        let mut at_x = 12.0;
+        while at_x < wide - 12.0 {
+            let part = (wide - 12.0 - at_x).min(112.0);
+            put(c, k, x0 + at_x, top, sub(r, 12.0, 0.0, part, r[3]), false, 1.0, [1.0; 3]);
+            at_x += part;
+        }
+        put(c, k, x0 + wide - 12.0, top, sub(r, 124.0, 0.0, 12.0, r[3]), false, 1.0, [1.0; 3]);
     }
 }
 
-/// What is in the way on the ground: pools of lava (beds of icicles over the ice), sprinklers, cushions, cactuses.
+/// A piece of the sheet, its top left corner `dx`, `dy` of the view's pixels from (x, y) (which is put on a pixel first: pieces laid side by
+/// side from the same place meet).
+fn piece(c: &mut Canvas, k: &K, x: f32, y: f32, dx: f32, dy: f32, at: [f32; 4]) {
+    let dot = k.cs / crate::scene::TILE_PX;
+    let bx = k.fx0 + ((x - k.fx0) / dot).round() * dot;
+    let by = k.fy0 + k.jy + ((y - k.fy0 - k.jy) / dot).round() * dot;
+    sprite(c, k, bx + (dx + at[2] / 2.0) * dot, by + (dy + at[3] / 2.0) * dot, at, false);
+}
+
+/// What is in the way on the ground: pools of lava (beds of icicles over the ice), sprinklers, cushions, cactuses. Pictures of the sheet, all
+/// of them (make_sprites.py's `pool`, `icicle`, `sprinkler`, `jet`, `cushion`, `arrows` and `cactus`).
 fn hazards(c: &mut Canvas, s: &Scene, g: &Game, k: &K) {
-    let K { cs, u, fx0, fy0, jy, time, cam, .. } = *k;
+    let K { cs, fx0, fy0, jy, time, cam, .. } = *k;
+    let tile = crate::scene::TILE_PX;
     for z in &g.haz {
         let x = fx0 + (z.x - cam) * cs;
         let y = fy0 + (10.0 - z.y) * cs + jy;
@@ -446,44 +350,37 @@ fn hazards(c: &mut Canvas, s: &Scene, g: &Game, k: &K) {
         let b = z.b as usize;
         match z.k {
             1 if b == 1 => {
-                //  over the ice: a bed of icicles standing up out of the snow, points up, each with a lit face, and a glint that comes and goes
-                c.rect(x - 0.05 * cs, y - 0.07 * cs, z.w * cs + 0.1 * cs, 0.14 * cs, 0.07 * cs, WHITE);
-                for n in 0..10 {
-                    let nf = n as f32;
-                    if 0.15 + 0.26 * nf < z.w - 0.1 {
-                        let ix = x + (0.15 + 0.26 * nf) * cs;
-                        let ih = (0.4 + 0.3 * rnd(nf * 3.0 + id)) * cs;
-                        c.fill(Pa::at(ix, y).m(-0.14 * cs, 0.0).l(0.02 * cs, -ih).l(0.14 * cs, 0.0).z(), hex(0x9fd2f2));
-                        c.fill(Pa::at(ix, y).m(-0.14 * cs, 0.0).l(0.02 * cs, -ih).l(-0.03 * cs, 0.0).z(), hex(0xeaf7ff));
-                    }
+                //  over the ice: a bed of icicles standing up out of the snow, points up, and a glint on one of them that comes and goes
+                let n = ((z.w * tile) / 10.0).floor().max(1.0);
+                let left = ((z.w * tile - n * 10.0) / 2.0).round();
+                let lit = if sd(time * 200.0 + id * 70.0) > 0.7 { (fract(id * 0.37) * n).floor() } else { -1.0 };
+                for i in 0..n as usize {
+                    let nf = i as f32;
+                    let which = (rnd(nf * 3.0 + id) * 4.0).floor().min(3.0) + if nf == lit { 4.0 } else { 0.0 };
+                    piece(c, k, x, y, left + nf * 10.0, -25.0, [which * 10.0, 2048.0, 10.0, 26.0]);
                 }
-                c.ellipse(x + (0.3 + 0.4 * fract(id * 0.37)) * z.w * cs, y - 0.45 * cs, 0.05 * cs, WHITE.o((sd(time * 200.0 + id * 70.0) * 3.0 - 2.0).clamp(0.0, 1.0)));
             }
             1 => {
-                //  a pool of lava, let into the ground: a dark scorched rim, the lava glowing in it with a brighter crust that drifts, bubbles that
-                //  swell and burst, embers rising off it, and its light on the air above
+                //  a pool of lava, let into the ground: a dark scorched rim, the lava in it with a crust that drifts and bubbles that swell and
+                //  burst, embers rising off it, and its light on the air above. As long as it is: its two ends, and its middle laid end to end.
                 //  (in the city it is a vat of something lit, in the wasteland of something green)
                 let hc = pk(b, [k.lavc, k.lavc, k.lavc, k.lavc, k.neon_a, hex(0xa6d63a)]);
                 let hh = mix(hc, if b == 4 { WHITE } else { hex(0xfff2a0) }, 0.75);
                 let w = z.w * cs;
                 c.oval(x + w / 2.0, y, w * 0.62, w * 0.31, hc.o(0.13 + 0.05 * sd(time * 260.0 + id * 40.0)));
-                c.rect(x - 0.08 * cs, y - 0.04 * cs, w + 0.16 * cs, 0.56 * cs, 0.2 * cs, hex(0x2a1512));
-                c.rect(x, y - 0.04 * cs, w, 0.46 * cs, 0.16 * cs, mix(hc, hex(0x300400), 0.45));
-                c.rect(x + 0.04 * cs, y - 0.04 * cs, w - 0.08 * cs, 0.3 * cs, 0.14 * cs, hc);
-                for n in 0..3 {
-                    let nf = n as f32;
-                    let t = fract(time * 0.12 + nf * 0.37 + id * 0.21);
-                    c.rect(x + (0.08 + 0.74 * t) * w, y + (0.02 + 0.07 * nf) * cs, 0.16 * w, 0.05 * cs, 0.025 * cs, hh.o(0.9 * (4.0 * t * (1.0 - t)).clamp(0.0, 1.0)));
+                let sy = 1976.0 + 24.0 * if b == 4 { 1.0 } else if b == 5 { 2.0 } else { 0.0 };
+                let sx = 32.0 * ((time * 5.0 + id * 1.7).floor() % 4.0);
+                let wide = (z.w * tile).round() + 6.0; // (its rim is outside it)
+                piece(c, k, x, y, -3.0, -4.0, [sx, sy, 8.0, 24.0]);
+                //  (each length of its middle a picture on from the last: its bubbles are not all of a size at once)
+                let (mut at, mut n) = (8.0, 1.0);
+                while at < wide - 8.0 {
+                    let part = (wide - 8.0 - at).min(16.0);
+                    piece(c, k, x, y, at - 3.0, -4.0, [(sx + 32.0 * n) % 128.0 + 8.0, sy, part, 24.0]);
+                    at += part;
+                    n += 1.0;
                 }
-                for n in 0..3 {
-                    let nf = n as f32;
-                    let t = fract(time * (0.55 + 0.12 * nf) + nf * 0.4 + id * 0.17);
-                    if t < 0.85 {
-                        let r = (0.03 + 0.09 * t) * cs;
-                        c.oval(x + (0.22 + 0.28 * nf) * w, y + 0.02 * cs, r, r * 0.8, hh.o(0.95));
-                        c.ring(x + (0.22 + 0.28 * nf) * w, y + 0.02 * cs, r, r * 0.8, 1.2 * u, WHITE.o(0.5));
-                    }
-                }
+                piece(c, k, x, y, wide - 11.0, -4.0, [sx + 24.0, sy, 8.0, 24.0]);
                 for n in 0..5 {
                     let nf = n as f32;
                     let t = fract(time * (0.5 + 0.07 * nf) + nf * 0.23 + id * 0.13);
@@ -491,432 +388,153 @@ fn hazards(c: &mut Canvas, s: &Scene, g: &Game, k: &K) {
                 }
             }
             2 => {
-                //  a sprinkler: a jet of water straight up, on and off (the game's clock), with a spit of drops before it comes
+                //  a sprinkler: a jet of water straight up, on and off (the game's clock), with a spit of drops before it comes. The jet is its
+                //  head, and under that lengths of it, one on another, down to the foot.
                 let ph = md(g.clock + id * 0.37, 3.0);
                 let lv = (ph / 0.15).clamp(0.0, 1.0) * ((1.3 - ph) / 0.15).clamp(0.0, 1.0);
-                let h = 3.0 * cs * lv;
-                if lv > 0.01 {
-                    c.rect(x - 0.2 * cs, y - 0.16 * cs - h, 0.4 * cs, h, 0.2 * cs, k.watc.o(0.8));
-                    c.rect(x - 0.07 * cs + 0.03 * cs * sd(time * 900.0), y - 0.16 * cs - h, 0.14 * cs, h, 0.07 * cs, WHITE.o(0.75));
-                    for d in 0..6 {
-                        let t = fract(time * 1.6 + d as f32 * 0.17);
-                        c.ellipse(x + (d as f32 * 2.0 - 5.0) * 0.11 * cs * (0.4 + t), y - 0.16 * cs - h + (1.4 * t * t - 0.25 * t) * cs, 0.05 * cs, k.watc.o(0.9 * (1.0 - t) * lv));
+                let h = (3.0 * tile * lv).round();
+                let fr = (time * 10.0).floor() % 2.0;
+                if h >= 3.0 {
+                    piece(c, k, x, y, -12.0, -8.0 - h, [48.0 + fr * 24.0, 2074.0, 24.0, h.min(16.0)]);
+                    let mut at = 16.0;
+                    while at < h {
+                        let part = (h - at).min(16.0);
+                        piece(c, k, x, y, -8.0, -8.0 - h + at, [96.0 + fr * 16.0, 2074.0, 16.0, part]);
+                        at += part;
                     }
-                    c.oval(x, y - 0.16 * cs - h, 0.3 * cs, 0.15 * cs, WHITE.o(0.55));
                 }
                 if ph > 2.3 {
                     for d in 0..3 {
                         let t = fract(time * 3.0 + d as f32 * 0.33);
-                        c.ellipse(x + (d as f32 - 1.0) * 0.1 * cs, y - 0.22 * cs - 0.3 * cs * t, 0.035 * cs, k.watc.o(1.0 - t));
+                        c.ellipse(x + (d as f32 - 1.0) * 0.1 * cs, y - 0.3 * cs - 0.3 * cs * t, 0.035 * cs, k.watc.o(1.0 - t));
                     }
                 }
-                c.rectc(x, y - 0.02 * cs, 0.6 * cs, 0.14 * cs, 0.05 * cs, hex(0x5a6270));
-                c.rectc(x, y - 0.12 * cs, 0.3 * cs, 0.2 * cs, 0.06 * cs, hex(0x8a93a3));
-                c.rectc(x, y - 0.21 * cs, 0.2 * cs, 0.07 * cs, 0.03 * cs, if ph > 2.3 || lv > 0.01 { hex(0xff4d5e) } else { hex(0x2b313c) });
+                piece(c, k, x, y, -12.0, -11.0, [if ph > 2.3 || lv > 0.01 { 24.0 } else { 0.0 }, 2074.0, 24.0, 12.0]);
             }
             3 => {
-                //  a cushion: land on it and it throws her high. Two arrows over it say so.
-                let q = if g.bid == z.id { (s.bng.x * 0.05).clamp(-0.5, 0.6) } else { 0.0 };
-                c.push_scale(x, y, 1.0 + 0.5 * q, 1.0 - q);
-                c.oval(x, y - 0.2 * cs, 0.62 * cs, 0.62 * cs * 0.36, mix(k.cushc, BLACK, 0.3));
-                c.oval(x, y - 0.27 * cs, 0.6 * cs, 0.6 * cs * 0.36, k.cushc);
-                c.oval(x - 0.15 * cs, y - 0.35 * cs, 0.3 * cs, 0.3 * cs * 0.25, WHITE.o(0.35));
-                for t in 0..5 {
-                    let tf = t as f32 - 2.0;
-                    c.line(x + tf * 0.2 * cs, y - 0.44 * cs + 0.03 * cs * tf.abs(), x + tf * 0.25 * cs, y - 0.1 * cs - 0.03 * cs * tf.abs(), 1.4 * u, mix(k.cushc, BLACK, 0.35).o(0.6));
-                }
-                c.oval(x, y - 0.3 * cs, 0.07 * cs, 0.07 * cs * 0.6, hex(0xffe08a));
-                c.pop();
-                for n in 0..2 {
-                    let nf = n as f32;
-                    c.stroke(Pa::at(x, y - (0.85 + 0.3 * nf) * cs - 0.08 * cs * sd(time * 300.0)).m(-0.14 * cs, 0.1 * cs).l(0.0, -0.04 * cs).l(0.14 * cs, 0.1 * cs), 3.0 * u, WHITE.o(0.75 - 0.3 * nf));
-                }
+                //  a cushion: land on it and it throws her high (pressed under her, then sprung). Two arrows over it say so.
+                let q = if g.bid == z.id { s.bng.x } else { 0.0 };
+                let how = if q > 0.1 { 1.0 } else if q < -0.05 { 2.0 } else { 0.0 };
+                piece(c, k, x, y, -24.0, -21.0, [how * 48.0, 2102.0, 48.0, 22.0]);
+                piece(c, k, x, y, -7.0, -52.0, [150.0 + 14.0 * ((time * 3.0).floor() % 2.0), 2102.0, 14.0, 22.0]);
             }
+            //  a cactus, in the desert (dead and grey, in the wasteland). Not to be landed on.
+            4 => piece(c, k, x, y, -16.0, -55.0, [if z.b == 5 { 32.0 } else { 0.0 }, 2124.0, 32.0, 56.0]),
             _ => {}
         }
-    }
-    //  a cactus, in the desert: a ribbed trunk with two arms, spines, and a flower. Not to be landed on.
-    for z in g.haz.iter().filter(|z| z.k == 4) {
-        let x = fx0 + (z.x - cam) * cs;
-        let y = fy0 + (10.0 - z.y) * cs + jy;
-        let cc = if z.b == 5 { hex(0xa39880) } else { k.cacc }; //  (dead and grey, in the wasteland)
-        let cdk = mix(cc, BLACK, 0.3);
-        for a in 0..2 {
-            let sgn = a as f32 * 2.0 - 1.0;
-            let ay = y - (0.62 + 0.2 * a as f32) * cs;
-            c.stroke(Pa::at(x, ay).m(0.0, 0.0).l(sgn * 0.34 * cs, 0.0).l(sgn * 0.34 * cs, -0.34 * cs), 0.2 * cs, cc);
-            c.ellipse(x + sgn * 0.34 * cs, ay - 0.34 * cs, 0.1 * cs, cc);
-        }
-        c.rectc(x, y - 0.66 * cs, 0.36 * cs, 1.36 * cs, 0.18 * cs, cc);
-        c.rectc(x + 0.09 * cs, y - 0.64 * cs, 0.14 * cs, 1.2 * cs, 0.07 * cs, BLACK.o(0.14));
-        c.rectc(x - 0.07 * cs, y - 0.66 * cs, 0.035 * cs, 1.14 * cs, 0.017 * cs, cdk.o(0.6));
-        c.rectc(x + 0.04 * cs, y - 0.66 * cs, 0.035 * cs, 1.18 * cs, 0.017 * cs, cdk.o(0.6));
-        for t in 0..8 {
-            let sgn = (t % 2) as f32 * 2.0 - 1.0;
-            let tf = t as f32;
-            c.line(x + sgn * 0.17 * cs, y - (0.16 + 0.14 * tf) * cs, x + sgn * 0.27 * cs, y - (0.2 + 0.14 * tf) * cs, 1.3 * u, WHITE.o(0.85));
-        }
-        for f in 0..5 {
-            let a = f as f32 * 72.0;
-            c.ellipse(x + 0.07 * cs * cd(a), y - 1.38 * cs + 0.07 * cs * sd(a), 0.055 * cs, hex(0xff7aa8));
-        }
-        c.ellipse(x, y - 1.38 * cs, 0.04 * cs, hex(0xffd84a));
     }
 }
 
 /// Fish, bobbing, and the things to pick up, each in a bubble that breathes.
 fn pickups(c: &mut Canvas, g: &Game, k: &K) {
-    let K { cs, u, fx0, fy0, jy, time, cam, .. } = *k;
+    let K { cs, fx0, fy0, jy, time, cam, .. } = *k;
     for f in &g.fish {
         let id = f.id as f32;
         let (x, y) = (fx0 + (f.x - cam) * cs, fy0 + (10.0 - f.y) * cs + jy);
-        fish(c, k, x, y + 0.08 * cs * sd(time * 200.0 + id * 67.0), 0.3 * cs, if f.g { k.goldc } else { k.fishc }, time * 420.0 + id * 67.0);
+        //  the golden one's light, behind it
         if f.g {
             c.ellipse(x, y, 0.6 * cs, k.goldc.o(0.16 + 0.1 * sd(time * 300.0)));
         }
+        //  It bobs, its tail going, and every so often turns right round as a coin does, one after another along a row: four pictures of the sheet
+        //  (its tail up and down, three quarters on, edge on), turned round for the far half of the turn.
+        let fy = y + 0.08 * cs * sd(time * 200.0 + id * 67.0);
+        let turn = (fract(time / 2.4 - f.x * 0.11) / 0.32).min(1.0);
+        let step = (turn * 8.0).floor() as usize % 8; // eighths of the turn
+        let frame = match step {
+            0 => if fract(time * 3.0 + id * 0.37) < 0.5 { 0.0 } else { 1.0 },
+            2 | 6 => 3.0,
+            4 => 0.0,
+            _ => 2.0,
+        };
+        let flip = (3..=5).contains(&step); // its far side, half way round
+        sprite(c, k, x, fy, [frame * 34.0, 858.0 + if f.g { 22.0 } else { 0.0 }, 34.0, 22.0], flip);
     }
+    //  (a picture of the sheet for each, make_sprites.py's `item`: what is in the bubble rocks)
     for it in &g.items {
         let id = it.id as f32;
         let x = fx0 + (it.x - cam) * cs;
         let y = fy0 + (10.0 - it.y) * cs + jy + 0.07 * cs * sd(time * 160.0 + id * 50.0);
-        c.ellipse(x, y, (0.62 + 0.04 * sd(time * 300.0)) * cs, (if it.k == 3 { hex(0x6fb7e8) } else if it.k == 2 { k.goldc } else { k.nipc }).o(0.22));
-        c.ellipse(x, y, 0.52 * cs, WHITE.o(0.22));
-        c.ring(x, y, 0.52 * cs, 0.52 * cs, 1.6 * u, WHITE.o(0.75));
-        c.oval(x - 0.2 * cs, y - 0.26 * cs, 0.15 * cs, 0.07 * cs, WHITE.o(0.7));
-        match it.k {
-            2 => {
-                c.push_rot(x, y, 12.0 * sd(time * 200.0));
-                star_face(c, k, x, y + 0.02 * cs, 0.36 * cs);
-                c.pop();
-            }
-            3 => {
-                c.push_rot(x, y, 8.0 * sd(time * 240.0));
-                shark_icon(c, k, x + 0.03 * cs, y, 0.36 * cs);
-                c.pop();
-            }
-            _ => nip(c, k, x, y - 0.06 * cs, 0.36 * cs),
-        }
+        let row = match it.k { 2 => 1.0, 3 => 2.0, _ => 0.0 };
+        sprite(c, k, x, y, [42.0 * ((time * 2.5 + id * 0.37).floor() % 2.0), 1850.0 + row * 42.0, 42.0, 42.0], false);
     }
 }
 
 /// A critter, dressed for the land it was born in. Over the ice: white and pale blue, snow on it. In the desert: the colour of sand, the
-/// cucumber a cactus with spines. In the cave: burnt black, cracked, and lit from inside. In the city: dark, with neon on it (the vacuum is at
-/// home there, and as it always is). In the wasteland they are their own bones: sockets, teeth, ribs, a spine.
+/// cucumber a cactus with spines. In the cave: burnt black, cracked, and lit from inside. In the city: dark, with neon on it. In the wasteland
+/// they are their own bones. Each is pictures of the sheet (make_sprites.py's `bunny`, `vacuum` and `cucumber`): a row for the land, and across
+/// it two of it going and one of it flat, landed on.
 fn critter(c: &mut Canvas, g: &Game, k: &K, i: usize, e: &crate::game::Foe) {
-    let K { cs, u, fx0, fy0, jy, dk, time, cam, .. } = *k;
+    let K { cs, fx0, fy0, jy, time, cam, .. } = *k;
+    let dot = cs / crate::scene::TILE_PX;
     let x = fx0 + (e.x - cam) * cs;
     let y = fy0 + (10.0 - e.y) * cs + jy;
-    let w = sd(time * 420.0 + i as f32 * 90.0);
-    let l = e.land as usize;
-    let bones = l == 5;
-    let ed = e.dir;
-    let es = e.dead.map_or(0.0, |d| (d / 0.12).min(1.0));
-    let lit = pk(l, [WHITE, WHITE, hex(0xe9cf9a), hex(0xff7a2a), k.neon_a, WHITE]); // what is laid on it: snow, sand, fire, neon
-    let socket = hex(0x2a1e18);
-    match e.k {
+    let land = e.land.min(5) as f32;
+    let dead = e.dead.is_some();
+    let step = if fract(time * 5.0 + i as f32 * 0.37) < 0.5 { 0.0 } else { 1.0 };
+    //  (where its rows start in the sheet, how big a picture of it is, which one, and whether it is turned round)
+    let (top, w, h, frame, flip) = match e.k {
         1 => {
-            //  a dust bunny: a ball of grey fluff with two floppy ears of it, loose hairs, a scowl with two teeth, quick feet, and motes of dust
-            //  left behind it
-            let bc = pk(l, [k.bunc, hex(0xeef4fb), hex(0xc9a877), hex(0x3b2c2c), hex(0x3a2466), hex(0xe9dfc6)]);
-            let bd = pk(l, [k.bund, hex(0xb9cbe0), hex(0x9a7a50), hex(0x241a1a), hex(0x24143f), hex(0xa8997c)]);
-            let by = y - 0.47 * cs - 0.02 * cs * w.abs();
-            if es < 0.01 {
+            //  a dust bunny leaves motes of dust behind it
+            if !dead {
+                let bc = pk(e.land as usize, [k.bunc, hex(0xeef4fb), hex(0xc9a877), hex(0x3b2c2c), hex(0x3a2466), hex(0xe9dfc6)]);
                 for m in 0..3 {
                     let mf = m as f32;
                     let t = fract(time * 1.3 + mf * 0.4);
-                    c.ellipse(x - ed * (0.55 + 0.22 * mf + 0.1 * t) * cs, y - (0.1 + 0.16 * mf * t) * cs, (0.07 - 0.015 * mf) * cs, bc.o(0.5 * (1.0 - t)));
+                    c.ellipse(x - e.dir * (0.55 + 0.22 * mf + 0.1 * t) * cs, y - (0.1 + 0.16 * mf * t) * cs, (0.07 - 0.015 * mf) * cs, bc.o(0.5 * (1.0 - t)));
                 }
             }
-            c.push_scale(x, y, 1.0 + 0.4 * es, 1.0 - 0.8 * es);
-            c.oval(x - 0.18 * cs + 0.07 * cs * w, y - 0.05 * cs, 0.15 * cs, 0.08 * cs, dk);
-            c.oval(x + 0.18 * cs - 0.07 * cs * w, y - 0.05 * cs, 0.15 * cs, 0.08 * cs, dk);
-            //  the ears, flopping as it goes
-            for n in 0..2 {
-                let sg = n as f32 * 2.0 - 1.0;
-                let bx = x + sg * 0.2 * cs - 0.05 * cs * ed;
-                let bt = sg * 0.1 * cs + 0.04 * cs * w;
-                c.stroke(Pa::at(bx, by - 0.3 * cs).m(0.0, 0.0).c(bt * 1.6, -0.42 * cs, bt * 0.2, -0.3 * cs), 0.2 * cs, bd);
-                c.stroke(Pa::at(bx, by - 0.3 * cs).m(0.0, 0.0).c(bt * 1.6, -0.42 * cs, bt * 0.2, -0.3 * cs), 0.2 * cs - 2.0, bc);
-                if !bones {
-                    c.stroke(Pa::at(bx, by - 0.3 * cs).m(0.0, -0.06 * cs).c(bt * 1.4, -0.36 * cs, bt * 0.2, -0.26 * cs), 0.07 * cs, hex(0xff9bb3).o(0.55));
-                }
-            }
-            //  loose hairs, then the fluff: a darker ring of tufts behind a lighter one
-            for b in 0..6 {
-                let a = b as f32 * 60.0;
-                c.line(x + 0.36 * cs * cd(a + 12.0), by + 0.36 * cs * sd(a + 12.0), x + (0.56 + 0.04 * w) * cs * cd(a + 22.0), by + (0.56 + 0.04 * w) * cs * sd(a + 22.0), 1.4 * u, bd);
-            }
-            for b in 0..11 {
-                let a = b as f32 * 32.7;
-                c.ellipse(x + 0.4 * cs * cd(a), by + 0.38 * cs * sd(a), 0.13 * cs, bd);
-            }
-            for b in 0..9 {
-                let a = b as f32 * 40.0 + 15.0;
-                c.ellipse(x + 0.33 * cs * cd(a), by + 0.31 * cs * sd(a), 0.15 * cs, bc);
-            }
-            c.ellipse(x, by, 0.38 * cs, bc);
-            c.oval(x - 0.13 * cs, by - 0.2 * cs, 0.16 * cs * 1.3, 0.16 * cs * 0.6, WHITE.o(0.3));
-            for b in 0..5 {
-                let bf = b as f32;
-                c.stroke(Pa::at(x + (rnd(bf + 50.0) - 0.5) * 0.5 * cs, by + (0.12 + 0.2 * rnd(bf + 60.0)) * cs).m(-0.04 * cs, 0.0).c(0.04 * cs, 0.0, 0.0, 0.05 * cs), 1.2 * u, bd.o(0.7));
-            }
-            //  the face
-            for n in 0..2 {
-                let sg = n as f32 * 2.0 - 1.0;
-                let bx = x + sg * 0.15 * cs + 0.06 * cs * ed;
-                c.oval(bx, by - 0.03 * cs, 0.1 * cs, 0.125 * cs, WHITE);
-                c.ring(bx, by - 0.03 * cs, 0.1 * cs, 0.125 * cs, 1.4 * u, DARK);
-                c.ellipse(bx + 0.03 * cs * ed, by - 0.01 * cs, 0.052 * cs, DARK);
-                c.ellipse(bx + 0.03 * cs * ed + 0.018 * cs, by - 0.03 * cs, 0.018 * cs, WHITE);
-                c.line(bx + sg * 0.13 * cs, by - 0.24 * cs, bx - sg * 0.09 * cs, by - 0.12 * cs, 3.2 * u, DARK);
-                if !bones {
-                    c.oval(bx + sg * 0.1 * cs, by + 0.11 * cs, 0.065 * cs, 0.04 * cs, hex(0xff8fc0).o(0.55));
-                }
-            }
-            c.stroke(Pa::at(x + 0.06 * cs * ed, by + 0.17 * cs).m(-0.1 * cs, 0.03 * cs).c(0.1 * cs, 0.03 * cs, 0.0, -0.07 * cs), 2.2 * u, DARK);
-            c.rectc(x + 0.06 * cs * ed - 0.03 * cs, by + 0.185 * cs, 0.04 * cs, 0.05 * cs, 0.01 * cs, WHITE);
-            c.rectc(x + 0.06 * cs * ed + 0.03 * cs, by + 0.185 * cs, 0.04 * cs, 0.05 * cs, 0.01 * cs, WHITE);
-            //  snow on its head (the ice); a crack with fire in it (the cave); a ring of neon round it (the city)
-            if l == 1 {
-                c.oval(x, by - 0.36 * cs, 0.3 * cs, 0.11 * cs, WHITE);
-            }
-            if l == 3 {
-                c.stroke(Pa::at(x - 0.2 * cs, by + 0.05 * cs).m(0.0, -0.12 * cs).l(-0.07 * cs, 0.0).l(0.02 * cs, 0.1 * cs).l(-0.05 * cs, 0.24 * cs), 0.045 * cs, lit.o(0.7 + 0.3 * w));
-            }
-            if l == 4 {
-                c.ring(x, by, 0.47 * cs, 0.47 * cs, 0.045 * cs, lit.o(0.6 + 0.3 * w));
-            }
-            //  its skull: dark sockets with a coal in each, a hole for a nose, a row of teeth, a crack
-            if bones {
-                for n in 0..2 {
-                    let sg = n as f32 * 2.0 - 1.0;
-                    c.oval(x + sg * 0.15 * cs + 0.06 * cs * ed, by - 0.03 * cs, 0.125 * cs, 0.15 * cs, socket);
-                    c.ellipse(x + sg * 0.15 * cs + 0.09 * cs * ed, by - 0.02 * cs, 0.035 * cs, hex(0xff5a3a).o(0.7 + 0.3 * w));
-                }
-                let fx = x + 0.06 * cs * ed;
-                c.fill(Pa::at(fx, by + 0.1 * cs).m(0.0, -0.04 * cs).l(0.035 * cs, 0.03 * cs).l(-0.035 * cs, 0.03 * cs).z(), socket);
-                c.rectc(fx, by + 0.215 * cs, 0.3 * cs, 0.09 * cs, 0.02 * cs, hex(0xf6efdc));
-                for n in 0..4 {
-                    let nx = fx + (n as f32 - 1.5) * 0.06 * cs;
-                    c.line(nx, by + 0.17 * cs, nx, by + 0.26 * cs, 1.2 * u, socket);
-                }
-                c.stroke(Pa::at(x - 0.1 * cs, by - 0.36 * cs).m(0.0, 0.0).l(0.05 * cs, 0.08 * cs).l(-0.01 * cs, 0.13 * cs).l(0.05 * cs, 0.19 * cs), 1.3 * u, hex(0x7a6a54));
-            }
-            c.pop();
+            (902.0, 44.0, 46.0, step, e.dir < 0.0)
         }
-        2 => {
-            //  a robot vacuum: a low puck with a rubber bumper, a dark visor with two red eyes that scowl, a turret that scans, a spinning brush out
-            //  in front, lights on its lid, and treaded wheels
-            let vc = pk(l, [k.vacc, hex(0x9fc4e0), hex(0xc9a877), hex(0x3b2c2c), k.vacc, hex(0xe3d8bd)]);
-            let vd = pk(l, [k.vacd, hex(0x6f97b8), hex(0x9a7a50), hex(0x241a1a), k.vacd, hex(0xa8997c)]);
-            let vy = y - 0.07 * cs - 0.008 * cs * w;
-            c.push_scale(x, y, 1.0 + 0.3 * es, 1.0 - 0.8 * es);
-            //  the brush, spinning ahead of it
-            for b in 0..3 {
-                let a = time * 900.0 + b as f32 * 120.0;
-                c.line(x + 0.56 * cs * ed, y - 0.06 * cs, x + 0.56 * cs * ed + 0.16 * cs * cd(a), y - 0.06 * cs + 0.05 * cs * sd(a), 2.0 * u, hex(0xffd84a));
-            }
-            //  the wheels
-            for n in 0..2 {
-                let wx = x + (n as f32 * 2.0 - 1.0) * 0.3 * cs;
-                c.ellipse(wx, y - 0.1 * cs, 0.1 * cs, DARK);
-                c.ellipse(wx, y - 0.1 * cs, 0.045 * cs, hex(0x8a8f9c));
-                c.line(wx, y - 0.1 * cs, wx + 0.09 * cs * cd(time * 700.0 * ed), y - 0.1 * cs + 0.09 * cs * sd(time * 700.0 * ed), 1.4 * u, hex(0x8a8f9c));
-            }
-            //  the turret on its lid, and its light
-            c.rectc(x - 0.08 * cs * ed, vy - 0.47 * cs, 0.3 * cs, 0.14 * cs, 0.05 * cs, vd);
-            c.rectc(x - 0.08 * cs * ed + 0.09 * cs * sd(time * 240.0), vy - 0.475 * cs, 0.07 * cs, 0.05 * cs, 0.02 * cs, hex(0x7ee7ff));
-            //  the body: its lid, a lighter band, the bumper round its foot
-            c.rectc(x, vy - 0.22 * cs, 1.08 * cs, 0.42 * cs, 0.19 * cs, vc);
-            c.rectc(x, vy - 0.33 * cs, 0.8 * cs, 0.08 * cs, 0.04 * cs, WHITE.o(0.28));
-            c.rectc(x, vy - 0.09 * cs, 1.08 * cs, 0.16 * cs, 0.08 * cs, vd);
-            c.rectc(x, vy - 0.105 * cs, 0.98 * cs, 0.03 * cs, 0.015 * cs, WHITE.o(0.18));
-            //  snow or sand lying on its lid (the ice, the desert); a seam of fire round its foot (the cave)
-            if l == 1 || l == 2 {
-                c.oval(x - 0.1 * cs * ed, vy - 0.42 * cs, 0.45 * cs, 0.09 * cs, lit);
-            }
-            if l == 3 {
-                c.rectc(x, vy - 0.09 * cs, cs, 0.045 * cs, 0.02 * cs, lit.o(0.7 + 0.3 * w));
-            }
-            //  its bones: ribs over its back
-            if bones {
-                for n in 0..5 {
-                    let nf = n as f32 - 2.0;
-                    c.line(x + nf * 0.17 * cs, vy - 0.41 * cs, x + nf * 0.19 * cs, vy - 0.17 * cs, 0.045 * cs, hex(0x7a6a54).o(0.7));
-                }
-            }
-            //  the lights at its back: one green, one amber that blinks
-            c.ellipse(x - 0.34 * cs * ed, vy - 0.27 * cs, 0.028 * cs, hex(0x63e6a0));
-            c.ellipse(x - 0.25 * cs * ed, vy - 0.27 * cs, 0.028 * cs, hex(0xffb86b).o(0.35 + 0.65 * (w * 8.0).clamp(0.0, 1.0)));
-            //  the visor, and the eyes in it
-            c.rectc(x + 0.2 * cs * ed, vy - 0.245 * cs, 0.56 * cs, 0.17 * cs, 0.08 * cs, hex(0x10131a));
-            c.rectc(x + 0.2 * cs * ed, vy - 0.29 * cs, 0.46 * cs, 0.03 * cs, 0.015 * cs, WHITE.o(0.14));
-            for n in 0..2 {
-                let sg = n as f32 * 2.0 - 1.0;
-                let ex = x + (0.2 + sg * 0.12) * cs * ed;
-                let inn = sg * ed; // 1: its left side is the one next to the other eye (the low one: a scowl)
-                c.ellipse(ex, vy - 0.235 * cs, 0.1 * cs, hex(0xff4d5e).o(0.16 + 0.1 * w));
-                c.fill(Pa::at(ex, vy - 0.235 * cs).m(-0.06 * cs, (-0.033 + 0.024 * inn) * cs).l(0.06 * cs, (-0.033 - 0.024 * inn) * cs).l(0.06 * cs, 0.045 * cs).l(-0.06 * cs, 0.045 * cs).z(), hex(0xff4d5e));
-            }
-            c.pop();
-        }
-        _ => {
-            //  a cucumber, as tall as a cat is brave: warts down its sides, pale stripes, a flower on its head, a scowl with one fang, and its eyes
-            //  on Peek. It hops on the spot (`ed` says how fast it is going, 0 to 1: it is long on its way up and down), and a cat keeps clear of it.
-            let cc = pk(l, [k.cucc, hex(0xa8d8f0), hex(0x5f9a4a), hex(0x3b2c2c), hex(0x2a1a55), hex(0xe9dfc6)]);
-            let cdk = pk(l, [k.cucd, hex(0x78b0d0), hex(0x3f7032), hex(0x241a1a), hex(0x1a0f38), hex(0xa8997c)]);
-            let cy = y - 0.06 * cs;
-            let dx = g.p.x - e.x;
-            let lk = 0.035 * cs * if dx > 0.0 { 1.0 } else if dx < 0.0 { -1.0 } else { 0.0 };
-            c.push_scale(x, y, (1.0 - 0.08 * ed) * (1.0 + 0.4 * es), (1.0 + 0.12 * ed) * (1.0 - 0.8 * es));
-            //  two small feet, and the warts that stick out past its sides
-            c.oval(x - 0.18 * cs, y - 0.05 * cs, 0.15 * cs, 0.08 * cs, cdk);
-            c.oval(x + 0.18 * cs, y - 0.05 * cs, 0.15 * cs, 0.08 * cs, cdk);
-            for n in 0..8 {
-                let (wx, wy) = (x + ((n % 2) as f32 * 2.0 - 1.0) * 0.385 * cs, cy - (0.3 + 0.17 * n as f32) * cs);
-                c.ellipse(wx, wy, 0.065 * cs, cc);
-            }
-            //  the stalk and its flower
-            c.rectc(x, cy - 1.74 * cs, 0.11 * cs, 0.2 * cs, 0.04 * cs, cdk);
-            for f in 0..5 {
-                let a = f as f32 * 72.0 + 18.0;
-                c.ellipse(x + 0.02 * cs + 0.1 * cs * cd(a), cy - 1.88 * cs + 0.1 * cs * sd(a), 0.075 * cs, pk(l, [hex(0xffd84a), WHITE, hex(0xff7ab0), hex(0xff7a2a), k.neon_b, hex(0x8a7a66)]));
-            }
-            c.ellipse(x + 0.02 * cs, cy - 1.88 * cs, 0.06 * cs, hex(0xf08a2e));
-            //  the body: darker down one side, pale stripes along it, and darker bumps
-            c.rectc(x, cy - 0.85 * cs, 0.8 * cs, 1.7 * cs, 0.4 * cs, cc);
-            c.rectc(x + 0.2 * cs, cy - 0.83 * cs, 0.34 * cs, 1.52 * cs, 0.17 * cs, BLACK.o(0.13));
-            c.rectc(x - 0.22 * cs, cy - 0.85 * cs, 0.07 * cs, 1.3 * cs, 0.035 * cs, WHITE.o(0.3));
-            c.rectc(x - 0.04 * cs, cy - 0.85 * cs, 0.05 * cs, 1.46 * cs, 0.025 * cs, WHITE.o(0.16));
-            c.rectc(x + 0.14 * cs, cy - 0.85 * cs, 0.05 * cs, 1.36 * cs, 0.025 * cs, WHITE.o(0.12));
-            //  a cactus's spines (the desert); a crack with fire in it (the cave); a strip of neon down it (the city)
-            if l == 2 {
-                for n in 0..8 {
-                    let sg = (n % 2) as f32 * 2.0 - 1.0;
-                    c.line(x + sg * 0.4 * cs, cy - (0.3 + 0.17 * n as f32) * cs, x + sg * 0.56 * cs, cy - (0.34 + 0.17 * n as f32) * cs, 1.3 * u, hex(0xf6efdc));
-                }
-            }
-            if l == 3 {
-                c.stroke(Pa::at(x - 0.2 * cs, cy - 0.2 * cs).m(0.0, 0.0).l(0.08 * cs, -0.14 * cs).l(-0.03 * cs, -0.28 * cs).l(0.07 * cs, -0.42 * cs), 0.045 * cs, lit.o(0.7 + 0.3 * w));
-            }
-            if l == 4 {
-                c.rectc(x - 0.22 * cs, cy - 0.85 * cs, 0.06 * cs, 1.3 * cs, 0.03 * cs, hex(0x7dff5a).o(0.6 + 0.3 * w));
-            }
-            //  its bones: the joints of a spine across it, below its face and above
-            if bones {
-                for n in 0..6 {
-                    let yy = cy - (0.2 + 0.16 * n as f32 + if n > 2 { 0.72 } else { 0.0 }) * cs;
-                    c.line(x - 0.36 * cs, yy, x + 0.36 * cs, yy, 0.04 * cs, hex(0x7a6a54).o(0.65));
-                }
-            }
-            for n in 0..9 {
-                let nf = n as f32;
-                c.ellipse(x + (rnd(nf * 2.0 + 11.0) - 0.5) * 0.52 * cs, cy - (0.14 + 0.62 * rnd(nf * 2.0 + 12.0) + if n > 5 { 0.95 } else { 0.0 }) * cs, (0.028 + 0.02 * rnd(nf + 30.0)) * cs, cdk.o(0.75));
-            }
-            c.push_rot(x - 0.2 * cs, cy - 1.5 * cs, -35.0);
-            c.rectc(x - 0.2 * cs, cy - 1.5 * cs, 0.16 * cs, 0.09 * cs, 0.045 * cs, WHITE.o(0.4));
-            c.pop();
-            //  the face: wide eyes that follow Peek under heavy brows, dark cheeks, and a scowl with a fang
-            for n in 0..2 {
-                let sg = n as f32 * 2.0 - 1.0;
-                let ex = x + sg * 0.17 * cs;
-                c.oval(ex, cy - 1.12 * cs, 0.115 * cs, 0.138 * cs, WHITE);
-                c.ring(ex, cy - 1.12 * cs, 0.115 * cs, 0.138 * cs, 1.6 * u, DARK);
-                c.ellipse(ex + lk, cy - 1.1 * cs, 0.06 * cs, DARK);
-                c.ellipse(ex + lk + 0.02 * cs, cy - 1.125 * cs, 0.02 * cs, WHITE);
-                c.line(ex + sg * 0.15 * cs, cy - 1.34 * cs, ex - sg * 0.1 * cs, cy - 1.2 * cs, 3.4 * u, DARK);
-                c.oval(x + sg * 0.27 * cs, cy - 0.93 * cs, 0.078 * cs, 0.048 * cs, cdk.o(0.6));
-            }
-            c.stroke(Pa::at(x, cy - 0.84 * cs).m(-0.14 * cs, 0.05 * cs).c(0.14 * cs, 0.05 * cs, 0.0, -0.11 * cs), 2.8 * u, DARK);
-            c.fill(Pa::at(x + 0.06 * cs, cy - 0.845 * cs).m(-0.035 * cs, 0.0).l(0.035 * cs, 0.01 * cs).l(0.005 * cs, 0.085 * cs).z(), WHITE);
-            c.pop();
-        }
-    }
+        2 => (1178.0, 50.0, 24.0, step, e.dir < 0.0),
+        //  a cucumber hops on the spot (`dir` says how fast it is going, 0 to 1: it is long on its way up and down), its eyes on Peek
+        _ => (1322.0, 36.0, 88.0, if e.dir > 0.45 { 1.0 } else { 0.0 }, g.p.x < e.x),
+    };
+    let frame = if dead { 2.0 } else { frame };
+    sprite(c, k, x, y - (h / 2.0 - 1.0) * dot, [frame * w, top + land * h, w, h], flip);
 }
 
 /// Peek, as a pixel-art cat girl: one picture of her sheet (peek.png, drawn by make_sprites.py: five poses across, and down it her face as it is,
-/// happy and hurt, then as a shark and as a shark biting, then the same five facing left). A tile and a half tall, standing on her feet; long as
-/// she leaves the ground and flat as she lands, and blinking while nothing can hurt her. Then, as a shark, her bite.
+/// happy and hurt, then as a shark and as a shark biting, then the same five facing left). A tile and a half tall, standing on her feet, and blinking
+/// while nothing can hurt her. Then, as a shark, her bite.
 fn peek(c: &mut Canvas, s: &Scene, g: &Game, k: &K) {
-    let K { cs, u, fx0, fy0, jy, time, cam, .. } = *k;
+    let K { cs, fx0, fy0, jy, time, cam, .. } = *k;
     let p = &g.p;
     let bg = s.bg.x;
-    let ph = 1.5 * cs * (1.0 + 0.5 * bg.clamp(-0.3, 1.4));
+    let ph = 1.5 * cs * (1.0 + 0.25 * (bg.clamp(0.0, 1.0) * 2.0).round()); // (she grows in two steps, not smoothly: her pixels stay pixels)
     let pw = ph * 32.0 / 44.0;
-    let px = fx0 + (p.x - cam) * cs;
-    let fy = fy0 + (10.0 - p.y) * cs + jy + ph / 44.0;
-    let sq = (s.lsq.x * 0.05).clamp(-0.25, 0.3);
+    //  (on the view's own pixels)
+    let dotv = cs / crate::scene::TILE_PX;
+    let px = fx0 + ((p.x - cam) * cs / dotv).round() * dotv;
+    let fy = fy0 + jy + ((10.0 - p.y) * cs / dotv).round() * dotv + ph / 44.0;
     let (shark, inv, over) = (p.shark > 0.0, p.inv > 0.0, g.state == OVER);
     let face = if shark && !over { if p.bite > 0.0 { 4 } else { 3 } } else if inv || over { 2 } else if s.joy.x > 0.2 { 1 } else { 0 };
     //  with a star: a glow in all its colours behind her (it flickers as the star runs out), and sparks
     let sk = s.sk.x.clamp(0.0, 1.0);
     c.ellipse(px, fy - ph * 0.5, ph * 0.62, k.rain.o(0.34 * sk * if g.start() < 0.25 { 0.5 + 0.5 * sd(time * 1400.0) } else { 1.0 }));
     c.ellipse(px, fy - ph * 0.5, ph * 0.44, WHITE.o(0.3 * sk));
-    let chp = s.chp.x;
-    c.push_scale(px, fy, (1.0 + sq) * (1.0 + 0.14 * chp), (1.0 - sq) * (1.0 + 0.14 * chp));
     //  Her sheet leaves 10 of its 66 rows empty over her ears (her body is drawn small under a big head), so the picture is drawn that much
     //  bigger, from her feet: she stands as tall as she did
     let (iw, ih) = (pw * 66.0 / 56.0, ph * 66.0 / 56.0);
     let (col, row) = (g.pose() as f32, (face + if p.dir < 0.0 { 5 } else { 0 }) as f32);
-    c.image(px - iw / 2.0, fy - ih, iw, ih, [col / 5.0, row / 10.0, (col + 1.0) / 5.0, (row + 1.0) / 10.0], if inv && g.state == PLAY { 0.6 + 0.4 * sd(time * 1500.0) } else { 1.0 });
-    c.pop();
+    c.image(px - iw / 2.0, fy - ih, iw, ih, [col * 48.0 / SHEET_W, row * 66.0 / SHEET_H, (col + 1.0) * 48.0 / SHEET_W, (row + 1.0) * 66.0 / SHEET_H], if inv && g.state == PLAY && fract(time * 8.0) < 0.5 { 0.45 } else { 1.0 });
 
-    //  a bite: a shark's head comes out ahead of her, opens wide, snaps shut with a shudder, and goes. `t` runs 0 to 1 through it; its jaws
-    //  turn about the hinge at the back of its mouth.
+    //  a bite: a shark's head comes out ahead of her, opens wide, snaps shut and goes. `t` runs 0 to 1 through it. It is six pictures of the
+    //  sheet, under her own (make_sprites.py's `bite`), shown one after another: pixels as big as hers, and moved by whole ones.
     let t = g.bt();
     if t >= 0.999 {
         return;
     }
-    let pdir = p.dir;
-    let o = (t / 0.3).clamp(0.0, 1.0) * ((0.58 - t) / 0.08).clamp(0.0, 1.0);
-    let e = (t / 0.28).clamp(0.0, 1.0) - 0.6 * ((t - 0.72) / 0.28).clamp(0.0, 1.0);
-    let q = 1.05 * cs * (1.0 + 0.3 * bg.clamp(0.0, 1.0));
-    let w = pdir * q;
-    let x = px + pdir * (0.1 + 0.8 * e) * cs + if t > 0.56 && t < 0.7 { 0.05 * cs * sd(time * 5000.0) } else { 0.0 };
-    let y = fy - ph * 0.52;
-    let sc = hex(0x6f93b5);
-    let sdk = mix(sc, BLACK, 0.34);
-    let line = mix(sdk, BLACK, 0.3);
-    c.push_alpha((t * 14.0).clamp(0.0, 1.0) * ((1.0 - t) * 7.0).clamp(0.0, 1.0));
-    //  down its throat, and its tongue
-    let tr = 0.6 * q * (o + 0.1).clamp(0.0, 1.0);
-    c.oval(x + 0.2 * w, y + 0.06 * q, tr * 1.3, tr * 0.85, hex(0x5c0c20));
-    c.ellipse(x + 0.1 * w, y + 0.06 * q, 0.3 * q * o, hex(0x2a0410));
-    c.oval(x + 0.35 * w, y + 0.3 * q * o, 0.3 * q * o * 1.5, 0.3 * q * o * 0.55, hex(0xe8627e));
-    //  its lower jaw: pale, a rim of gum, and teeth standing up
-    c.push_rot(x - 0.5 * w, y, pdir * 36.0 * o);
-    c.fill(Pa::at(x, y).m(-0.55 * w, 0.02 * q).l(0.92 * w, 0.16 * q).c(0.45 * w, 0.52 * q, 0.98 * w, 0.48 * q).c(-0.62 * w, 0.34 * q, -0.1 * w, 0.64 * q).z(), hex(0xe9f0f6));
-    c.fill(Pa::at(x, y).m(-0.62 * w, 0.34 * q).c(0.45 * w, 0.52 * q, -0.1 * w, 0.64 * q).c(-0.5 * w, 0.2 * q, -0.05 * w, 0.46 * q).z(), sc.o(0.55));
-    c.stroke(Pa::at(x, y).m(-0.55 * w, 0.02 * q).l(0.92 * w, 0.16 * q).c(0.45 * w, 0.52 * q, 0.98 * w, 0.48 * q).c(-0.62 * w, 0.34 * q, -0.1 * w, 0.64 * q), 2.0 * u, line);
-    c.stroke(Pa::at(x, y).m(-0.2 * w, 0.1 * q).l(0.9 * w, 0.17 * q), 0.07 * q, hex(0xb03a52));
-    for n in 0..6 {
-        let x0 = 0.06 + 0.135 * n as f32;
-        c.fill(Pa::at(x, y).m(x0 * w, 0.16 * q).l((x0 + 0.12) * w, 0.16 * q).l((x0 + 0.05) * w, if n % 2 == 0 { -0.03 } else { 0.01 } * q).z(), WHITE);
-    }
-    c.pop();
-    //  its head: a fin behind, the snout, a darker back and a pale underside, gum and teeth, gills, a nostril, and an eye that means it
-    c.push_rot(x - 0.5 * w, y, -pdir * 27.0 * o);
-    c.fill(Pa::at(x, y).m(-0.5 * w, -0.5 * q).l(-0.86 * w, -1.18 * q).c(0.02 * w, -0.72 * q, -0.3 * w, -0.98 * q).z(), sdk);
-    c.fill(Pa::at(x, y).m(-0.55 * w, 0.02 * q).l(-0.64 * w, -0.5 * q).c(1.3 * w, -0.1 * q, 0.45 * w, -0.98 * q).c(1.02 * w, 0.12 * q, 1.38 * w, 0.08 * q).l(-0.3 * w, 0.1 * q).z(), sc);
-    c.fill(Pa::at(x, y).m(-0.64 * w, -0.5 * q).c(1.3 * w, -0.1 * q, 0.45 * w, -0.98 * q).c(-0.6 * w, -0.3 * q, 0.4 * w, -0.62 * q).z(), sdk.o(0.5));
-    c.fill(Pa::at(x, y).m(-0.3 * w, 0.1 * q).l(1.02 * w, 0.12 * q).c(1.26 * w, -0.02 * q, 1.32 * w, 0.1 * q).c(0.0, -0.05 * q, 0.7 * w, 0.02 * q).z(), hex(0xf4f8fb));
-    c.stroke(Pa::at(x, y).m(-0.55 * w, 0.02 * q).l(-0.64 * w, -0.5 * q).c(1.3 * w, -0.1 * q, 0.45 * w, -0.98 * q).c(1.02 * w, 0.12 * q, 1.38 * w, 0.08 * q).l(-0.3 * w, 0.1 * q), 2.0 * u, line);
-    c.stroke(Pa::at(x, y).m(-0.25 * w, 0.1 * q).l(1.0 * w, 0.115 * q), 0.07 * q, hex(0xb03a52));
-    for n in 0..7 {
-        let x0 = 0.14 * n as f32;
-        c.fill(Pa::at(x, y).m(x0 * w, 0.1 * q).l((x0 + 0.13) * w, 0.1 * q).l((x0 + 0.075) * w, if n % 2 == 0 { 0.3 } else { 0.25 } * q).z(), WHITE);
-    }
-    for n in 0..3 {
-        let nf = n as f32;
-        c.line(x + (-0.16 - 0.12 * nf) * w, y - 0.42 * q, x + (-0.22 - 0.12 * nf) * w, y - 0.1 * q, 1.8 * u, sdk);
-    }
-    c.ellipse(x + 1.12 * w, y - 0.13 * q, 0.026 * q, DARK);
-    c.ellipse(x + 0.62 * w, y - 0.33 * q, 0.1 * q, WHITE);
-    c.ellipse(x + 0.65 * w, y - 0.32 * q, 0.062 * q, DARK);
-    c.ellipse(x + 0.67 * w, y - 0.345 * q, 0.02 * q, WHITE);
-    c.line(x + 0.42 * w, y - 0.52 * q, x + 0.82 * w, y - 0.37 * q, 3.4 * u, DARK);
-    c.pop();
-    c.pop_alpha();
+    let frame = if t < 0.08 { 0 } else if t < 0.16 { 1 } else if t < 0.26 { 2 } else if t < 0.46 { 3 } else if t < 0.54 { 4 } else if t < 0.72 { 5 } else { 0 };
+    let dot = ph / 56.0; // one of her pixels
+    let e = (t / 0.28).clamp(0.0, 1.0) - 0.6 * ((t - 0.72) / 0.28).clamp(0.0, 1.0); // how far out it is
+    let shudder = if t > 0.54 && t < 0.66 { if fract(time * 20.0) < 0.5 { 1.0 } else { -1.0 } } else { 0.0 };
+    //  where its jaws meet (20 across and 36 down its picture)
+    let hx = px + p.dir * ((-12.0 + 30.0 * e).round() + shudder) * dot;
+    let hy = fy - ph * 0.52;
+    let (fu, fv) = ((frame % 2) as f32 * 96.0, 660.0 + (frame / 2) as f32 * 66.0);
+    let (bw, bh) = (96.0 * dot, 66.0 * dot);
+    let (left, u0, u1) = if p.dir < 0.0 { (hx - 76.0 * dot, fu + 96.0, fu) } else { (hx - 20.0 * dot, fu, fu + 96.0) };
+    c.image(left, hy - 36.0 * dot, bw, bh, [u0 / SHEET_W, fv / SHEET_H, u1 / SHEET_W, (fv + 66.0) / SHEET_H], if t > 0.86 && fract(time * 15.0) < 0.5 { 0.0 } else { 1.0 });
 }
 
 /// A critter gone: a ring, and a small burst of stars. One bitten: a white flash, two rings going out, and a word.
@@ -931,11 +549,11 @@ fn bursts(c: &mut Canvas, s: &Scene, g: &Game, k: &K) {
         for n in 0..7 {
             let a = n as f32 * 51.4 + 15.0;
             let (sx, sy) = (x + (0.2 + 1.15 * e) * cs * cd(a), y + (0.2 + 1.15 * e) * cs * sd(a) + 0.5 * cs * sb * sb);
-            c.push_rot(sx, sy, 200.0 * sb * ((n % 2) as f32 * 2.0 - 1.0));
-            c.push_alpha((3.0 * (1.0 - sb)).clamp(0.0, 1.0));
-            spark5(c, k, sx, sy, (0.26 - 0.04 * (n % 3) as f32) * cs * (1.0 - 0.45 * sb), if n % 2 == 0 { k.goldc } else { WHITE });
-            c.pop_alpha();
-            c.pop();
+            //  (a picture of the sheet: gold or white, big and then small, turning)
+            if sb < 0.8 || fract(k.time * 12.0) < 0.5 {
+                let turn = (sb * 10.0 + n as f32).floor() % 2.0;
+                sprite(c, k, sx, sy, [172.0 + 16.0 * ((n % 2) as f32 + if sb > 0.55 { 2.0 } else { 0.0 }), 2180.0 + 16.0 * turn, 16.0, 16.0], false);
+            }
         }
     }
     let bm = s.bm.x.clamp(0.0, 1.0);

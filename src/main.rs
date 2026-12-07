@@ -5,19 +5,21 @@
 //! pauses, M mutes, R starts over, Enter starts, Q closes. A game controller works too: the stick or the cross, A to jump,
 //! Start to play.
 //!
-//! It is one program with everything inside it: her pictures, the typeface, the ground's shader and the songs. What it keeps (the best score,
+//! It is one program with everything inside it: her pictures, the typeface and the songs. What it keeps (the best score,
 //! easy mode) is in ~/.local/share/peekrun/peekrun.json.
 //!
 //!   peekrun                                     the game
 //!   peekrun --shot FILE [--at S] [--size WxH]   a test's: a picture of the game after S seconds, drawn off the screen, with no window and no sound
 //!   peekrun --bench [N]                         a test's: how long N frames take to make ready
-//!   $PEEK_DEMO=0..9                             a test's: the game plays itself (see game.rs)
+//!   $PEEK_DEMO=0..9, $PEEK_LAND=0..5            a test's: the game plays itself, in that land (see game.rs)
 
 mod audio;
 mod canvas;
 mod fx;
 mod game;
 mod gfx;
+mod atlas;
+mod pixfont;
 mod scene;
 mod text;
 mod world;
@@ -424,6 +426,8 @@ fn headless(args: &[String]) -> Result<(), String> {
     let mut t = 0.0;
     while t < at {
         play.frame(1.0 / 60.0, &hands);
+        // (made ready each frame, as on the screen: what is in the air is as old as it would be there)
+        play.draw(w as f32 / scale, h as f32 / scale, scale);
         t += 1.0 / 60.0;
     }
     play.draw(w as f32 / scale, h as f32 / scale, scale);

@@ -113,6 +113,7 @@ fn tones(s: Snd) -> Vec<Tone> {
             Tone { wave: Some(Wave::Square), freq: 660.0, to: 1320.0, ms: 90.0, delay: 40.0, volume: 0.5, release: 80.0, ..T },
         ],
         Snd::Shark => notes(&[196.0, 208.0, 196.0, 208.0, 262.0, 392.0], 90.0, 85.0, 0.7, 60.0, Tone { wave: Some(Wave::Saw), ..T }),
+        Snd::Wind => vec![Tone { wave: noise, freq: 500.0, to: 1500.0, ms: 900.0, volume: 0.55, release: 400.0, ..T }, Tone { wave: noise, freq: 1500.0, to: 400.0, ms: 1700.0, delay: 800.0, volume: 0.5, release: 900.0, ..T }],
         Snd::Mark => notes(&[659.0, 880.0], 90.0, 90.0, 0.6, 80.0, T),
     }
 }

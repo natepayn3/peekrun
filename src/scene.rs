@@ -15,12 +15,11 @@ pub struct Theme {
     pub minthi: Col,
     pub tint: Col,
     pub deep: Col,
-    pub off: Col,
     pub alert: Col,
 }
 impl Default for Theme {
     fn default() -> Self {
-        Theme { ink: hex(0xe0e6f2), faint: hex(0xd9e0ea), mint: hex(0xfed6e1), minthi: hex(0xfff0f4), tint: hex(0x253f5f), deep: hex(0x142334), off: hex(0x4e647f), alert: hex(0xebaaba) }
+        Theme { ink: hex(0xe0e6f2), faint: hex(0xd9e0ea), mint: hex(0xfed6e1), minthi: hex(0xfff0f4), tint: hex(0x253f5f), deep: hex(0x142334), alert: hex(0xebaaba) }
     }
 }
 pub fn sd(deg: f32) -> f32 {
@@ -53,6 +52,10 @@ fn b01(b: bool) -> f32 {
     if b { 1.0 } else { 0.0 }
 }
 
+/// The view as pixel graphics: how many pixels a tile is (three of them are 112: Peek, a tile and a half tall, is 56), and the whole view.
+pub const TILE_PX: f32 = 112.0 / 3.0;
+pub const VIEW_PX: (u32, u32) = (672, 374);
+
 /// Where things are in the window, and the colours of the world: everything the drawing needs to know.
 #[derive(Clone, Copy)]
 pub struct K {
@@ -78,49 +81,19 @@ pub struct K {
     pub th: Theme,
     pub sky_a: Col,
     pub sky_b: Col,
-    pub soil: Col,
     pub grass: Col,
-    pub dk: Col,
-    pub soil_i: Col,
-    pub snow: Col,
-    pub soil_s: Col,
     pub sand: Col,
-    pub soil_c: Col,
-    pub crust: Col,
-    pub rockf: Col,
-    pub soil_t: Col,
-    pub deck: Col,
-    pub soil_w: Col,
     pub dust: Col,
-    pub bonec: Col,
-    pub boned: Col,
-    pub stonec: Col,
-    pub woodc: Col,
     pub neon_a: Col,
     pub neon_b: Col,
-    pub hill: Col,
-    pub mntc: Col,
-    pub trunkc: Col,
-    pub leafc: Col,
-    pub leafd: Col,
-    pub firc: Col,
-    pub cacf: Col,
-    pub cacc: Col,
     pub fishc: Col,
     pub goldc: Col,
     pub watc: Col,
     pub lavc: Col,
     pub lavh: Col,
-    pub cushc: Col,
     pub nipc: Col,
     pub rain: Col,
-    pub heartc: Col,
     pub bunc: Col,
-    pub bund: Col,
-    pub vacc: Col,
-    pub vacd: Col,
-    pub cucc: Col,
-    pub cucd: Col,
     pub wtx: Col,
 }
 
@@ -273,67 +246,31 @@ impl Scene {
         // the cave: dark, and red from below; the city: night, violet below; the wasteland: dust
         let sky_a = mix(mix(mix(sky_a0, hex(0x100810), 0.94 * bi[3]), hex(0x0a0524), 0.95 * bi[4]), hex(0x55493c), 0.9 * bi[5]);
         let sky_b = mix(mix(mix(mix(mix(sky_b0, hex(0xeef7ff), 0.45 * bi[1]), hex(0xffdca0), 0.45 * bi[2]), hex(0x54181a), 0.92 * bi[3]), hex(0x6a1a7c), 0.92 * bi[4]), hex(0xcdb083), 0.9 * bi[5]);
-        let soil = hex(0x2b4a5e);
         let grass = hex(0x63e6a0);
-        let dk = hex(0x141c2c); // outlines
-        let bonec = mix(hex(0xe9dfc6), sky_b, 0.5); // the wasteland's giants' bones, far off
-        let hill0 = mix(sky_b, grass, 0.3);
-        let hill1 = mix(hill0, mix(sky_b, hex(0xf2f8ff), 0.7), bi[1]);
-        let hill = mix(mix(mix(mix(hill1, mix(sky_b, hex(0xe0b56c), 0.6), bi[2]), mix(sky_b, hex(0x1c0e14), 0.7), bi[3]), mix(sky_b, hex(0x120a26), 0.8), bi[4]), mix(sky_b, hex(0x6f5c48), 0.55), bi[5]);
-        let mnt0 = mix(sky_b, hex(0x5f7fb8), 0.5);
-        let mnt1 = mix(mnt0, mix(sky_b, hex(0xc4d6ee), 0.75), bi[1]);
-        let mntc = mix(mix(mnt1, mix(sky_b, hex(0xc9703a), 0.6), bi[2]), mix(sky_b, hex(0x7d6a56), 0.55), bi[5]);
-        let leafc = mix(grass, sky_b, 0.22);
         let lavc = hex(0xff6a2a);
         let bunc = hex(0x9aa3b5); // the dust bunny
-        let vacc = hex(0x39424f); // the robot vacuum
-        let cucc = hex(0x58b368); // the cucumber
         K {
             w, h, top, bot, cs, u, fx0, fy0, fw: 18.0 * cs, fh: 10.0 * cs,
             wc: 22.0 * 1.0,
             pr: 16.0 * u,
             jy: self.shk.x * 0.05,
-            time, cam: g.cam, nt, bi, th, sky_a, sky_b, soil, grass, dk,
-            soil_i: mix(soil, hex(0xbfe0ff), 0.68), // ice: pale blue under snow
-            snow: mix(grass, WHITE, 0.88),
-            soil_s: mix(soil, hex(0xe2b46a), 0.72), // desert: sand, a paler crust on it
+            time, cam: (g.cam * TILE_PX).round() / TILE_PX, nt, bi, th, sky_a, sky_b, grass,
             sand: mix(grass, hex(0xf6dc9a), 0.88),
-            soil_c: mix(soil, hex(0x2e1c24), 0.86), // the cave: dark rock, a scorched crust on it
-            crust: mix(grass, hex(0x86646a), 0.9),
-            rockf: mix(hex(0x2a1820), sky_b, 0.22), // its far rock
-            soil_t: mix(soil, hex(0x171d2e), 0.88), // the city: dark plating, a steel deck on it
-            deck: mix(grass, hex(0x7c8aa6), 0.9),
-            soil_w: mix(soil, hex(0x6e5c4c), 0.84), // the wasteland: dead earth, pale dust on it
             dust: mix(grass, hex(0xcbbd9f), 0.9),
-            bonec,
-            boned: mix(bonec, hex(0x3a2c20), 0.35),
-            stonec: mix(hex(0x3e3630), sky_b, 0.22), // its standing stones
-            woodc: mix(hex(0x1e1612), sky_b, 0.12), // and the black wood of its crosses
+            
             neon_a: hex(0x35e8ff),
             neon_b: hex(0xff2bd6),
-            hill, mntc,
-            trunkc: mix(hex(0x5a4636), sky_b, 0.25),
-            leafc,
-            leafd: mix(leafc, BLACK, 0.18),
-            firc: mix(hex(0x2f6a5c), sky_b, 0.2),
-            cacf: mix(hex(0x4fb07a), sky_b, 0.3),
-            cacc: hex(0x4fb07a),
+            
+            
             fishc: hex(0xffb86b),
             goldc: hex(0xffd84a),
             watc: hex(0x5cc8ff),
             lavc,
             lavh: mix(lavc, hex(0xfff2a0), 0.75),
-            cushc: hex(0xff7aa8),
             nipc: hex(0x63e6a0),
             // the star's colours, going round
             rain: rgb(0.6 + 0.4 * sd(time * 500.0), 0.6 + 0.4 * sd(time * 500.0 + 120.0), 0.6 + 0.4 * sd(time * 500.0 + 240.0)),
-            heartc: hex(0xff5c7a),
             bunc,
-            bund: mix(bunc, BLACK, 0.3),
-            vacc,
-            vacd: mix(vacc, BLACK, 0.4),
-            cucc,
-            cucd: mix(cucc, BLACK, 0.35),
             wtx: WHITE, // words on the card
         }
     }
@@ -385,12 +322,11 @@ impl Scene {
 
         // ── the view ──
         c.rect(fx0 - 7.0, fy0 - 7.0 + jy, fw + 14.0, fh + 14.0, pr + 5.0, deep.o(0.3));
-        c.clip_rect(fx0, fy0 + jy, fw, fh, pr);
+        //  All that is in it is pixel graphics: drawn small (a tile 37 pixels and a third, so that Peek's pixels are its own) and shown big.
+        c.layer_begin(fx0, fy0 + jy, fw, fh * VIEW_PX.1 as f32 / (10.0 * TILE_PX), VIEW_PX.0, VIEW_PX.1);
         crate::world::draw(c, self, g, &k);
         //  dimmed under the card
         c.rect(fx0, fy0 + jy, fw, fh, 0.0, BLACK.o(0.42 * self.dim.x.clamp(0.0, 1.0)));
-        c.unclip();
-        c.rect_stroke(fx0 - 1.0, fy0 - 1.0 + jy, fw + 2.0, fh + 2.0, pr + 1.0, 1.2, ink.o(0.22));
 
         let wx = |x: f32| fx0 + (x - g.cam) * cs;
         let wy = |y: f32| fy0 + (10.0 - y) * cs;
@@ -411,15 +347,17 @@ impl Scene {
 
         // ── over the view: the hearts, the fish eaten, how far ──
         let dark = hex(0x101622);
+        let dot = cs / TILE_PX; // one pixel of the view
+        let pic = |c: &mut Canvas, x: f32, y: f32, at: [f32; 4]| crate::world::sprite(c, &k, x, y + jy, at, false);
         for hh in 0..g.max_hearts.min(6) {
             let hf = hh as f32;
-            heart(c, &k, fx0 + (0.62 + hf * 0.66) * cs + if g.hearts == hh { 0.06 * self.hpop.x * u } else { 0.0 }, fy0 + 0.62 * cs - if g.hearts == hh + 1 { 0.05 * self.hlp.x * u } else { 0.0 }, 0.21 * cs, g.hearts > hh, if g.hearts == hh { g.regen } else { 0.0 });
+            let frame = if g.hearts > hh { 0.0 } else if g.hearts == hh && g.regen > 0.01 { 2.0 + (g.regen * 4.0).floor().min(3.0) } else { 1.0 };
+            pic(c, fx0 + (0.62 + hf * 0.66) * cs + if g.hearts == hh { 0.06 * self.hpop.x * u } else { 0.0 }, fy0 + 0.62 * cs - if g.hearts == hh + 1 { 0.05 * self.hlp.x * u } else { 0.0 }, [frame * 18.0, 2180.0, 18.0, 16.0]);
         }
-        let fs = 1.0 + (0.03 * self.fpop.x).clamp(-0.2, 0.4);
-        c.push_scale(fx0 + fw - 1.9 * cs, fy0 + 0.6 * cs, fs, fs);
-        fish(c, &k, fx0 + fw - 2.5 * cs, fy0 + 0.6 * cs, 0.24 * cs, k.fishc, 0.0);
-        c.text(&g.fish_n.to_string(), fx0 + fw - 1.95 * cs, fy0 + 0.6 * cs, TextOpts { outline: Some((3.0 * u, dark)), ..t(21.0 * u, 800, 0.0, WHITE) });
-        c.pop();
+        //  (a fish eaten: the count hops, by whole pixels)
+        let hop = ((0.03 * self.fpop.x).clamp(-0.2, 0.4) * 8.0).round() * dot;
+        pic(c, fx0 + fw - 2.7 * cs, fy0 + 0.6 * cs - hop, [0.0, 858.0, 34.0, 22.0]);
+        c.text(&g.fish_n.to_string(), fx0 + fw - 1.95 * cs, fy0 + 0.6 * cs - hop, TextOpts { outline: Some((3.0 * u, dark)), ..t(21.0 * u, 800, 0.0, WHITE) });
         //  what she has picked up, and how long it lasts: a row each, under the hearts
         let (big, star, shark) = (g.p.big > 0.0, g.p.star > 0.0, g.p.shark > 0.0);
         let hbs = b01(big);
@@ -429,15 +367,15 @@ impl Scene {
             c.rect(fx0 + 0.95 * cs, fy0 + (1.24 + 0.46 * row) * cs, 1.5 * cs * amount.clamp(0.0, 1.0), 0.14 * cs, 0.07 * cs, col);
         };
         if big {
-            nip(c, &k, fx0 + 0.62 * cs, fy0 + 1.3 * cs, 0.2 * cs);
+            pic(c, fx0 + 0.62 * cs, fy0 + 1.3 * cs, [108.0, 2180.0, 16.0, 16.0]);
             bar(c, 0.0, g.bigt(), k.nipc);
         }
         if star {
-            star_face(c, &k, fx0 + 0.62 * cs, fy0 + (1.32 + 0.46 * hbs) * cs, 0.2 * cs);
+            pic(c, fx0 + 0.62 * cs, fy0 + (1.31 + 0.46 * hbs) * cs, [124.0, 2180.0, 16.0, 16.0]);
             bar(c, hbs, g.start(), k.goldc);
         }
         if shark {
-            shark_icon(c, &k, fx0 + 0.62 * cs, fy0 + (1.31 + 0.46 * hbk) * cs, 0.22 * cs);
+            pic(c, fx0 + 0.62 * cs, fy0 + (1.31 + 0.46 * hbk) * cs, [140.0, 2180.0, 16.0, 16.0]);
             bar(c, hbk, g.sharkt(), hex(0x6fb7e8));
             c.text("X or click  bite", fx0 + 2.6 * cs, fy0 + (1.31 + 0.46 * hbk) * cs, TextOpts { outline: Some((2.5 * u, dark)), ..t(12.0 * u, 800, 0.0, WHITE) });
         }
@@ -450,11 +388,7 @@ impl Scene {
             c.push_alpha(o);
             // (a note: the typeface has none)
             let q = 13.0 * u;
-            for (col, grow) in [(dark, 2.5 * u), (WHITE, 0.0)] {
-                c.oval(nx + 0.22 * q, ny + 0.3 * q, 0.2 * q + grow, 0.15 * q + grow, col);
-                c.line(nx + 0.38 * q, ny + 0.28 * q, nx + 0.38 * q, ny - 0.4 * q, 0.09 * q + 2.0 * grow, col);
-                c.fill(Pa::at(nx + 0.38 * q, ny - 0.44 * q).m(-grow, -grow).c(0.3 * q + grow, 0.12 * q + grow, 0.22 * q, -0.3 * q).l(0.24 * q, 0.2 * q + grow).c(-grow, 0.12 * q + grow, 0.16 * q, -0.02 * q).z(), col);
-            }
+            pic(c, nx + 0.3 * q, ny - jy, [156.0, 2180.0, 16.0, 16.0]);
             c.text(&self.song, nx + 1.05 * q, ny, TextOpts { outline: Some((2.5 * u, dark)), ..t(13.0 * u, 700, 0.0, WHITE) });
             c.pop_alpha();
         }
@@ -475,7 +409,7 @@ impl Scene {
         let state = g.state;
         if ovk > 0.02 {
             c.push_alpha(ovk.clamp(0.0, 1.0));
-            c.push_move(0.0, 18.0 * (1.0 - ovk));
+            c.push_move(0.0, (18.0 * (1.0 - ovk) / dot).round() * dot);
             let (bx, by) = (ccx - cw / 2.0, ccy - ch / 2.0);
             c.rect(bx, by, cw, ch, pr, mix(tint, BLACK, 0.6).o(0.84));
             c.rect_stroke(bx, by, cw, ch, pr, 1.2, ink.o(0.16));
@@ -507,15 +441,15 @@ impl Scene {
                 let wave = |n: usize| if nb { 2.5 * u * sd(time * 260.0 - n as f32 * 60.0) } else { 0.0 };
                 c.text(if nb { "a new best!" } else { &best }, ccx, ccy - 0.95 * cs, TextOpts { letter_dy: Some(&wave), ..t(13.0 * u, 800, 0.5, if nb { th.minthi } else { k.wtx.o(0.7) }) });
             }
-            //  easy mode, on the title only, as a Settings row: its name, what it does, with the shell's own switch at its left (only the switch
-            //  is pressed)
+            //  easy mode, on the title only, a row: a switch, its name, and what it does (only the switch is pressed)
             if state == TITLE {
                 c.text("Easy mode", ccx - 88.0 * u, ccy - 0.78 * cs, t(13.5 * u, 600, 0.0, k.wtx));
                 c.text("out of hearts restarts the land", ccx - 10.0 * u, ccy - 0.78 * cs, t(10.5 * u, 400, 0.0, k.wtx.o(0.7)));
-                switch(c, &k, ccx - 100.0 * u, ccy - 0.78 * cs, self.easyk.x, b01(self.pressed == Some(Zone::Easy)), mint);
+                let on = self.easyk.x;
+                pic(c, ccx - 119.0 * u, ccy - 0.78 * cs - jy, [28.0 * if on < 0.33 { 0.0 } else if on < 0.66 { 1.0 } else { 2.0 }, 2196.0, 28.0, 16.0]);
             }
-            //  the button: the shell's pill, and the key that does the same under it
-            pill(c, &k, ccx, ccy - 0.05 * cs, 136.0 * u, 32.0 * u, b01(self.hot == Some(Zone::Go)), self.pill.x);
+            //  the button, and the key that does the same under it
+            pic(c, ccx, ccy - 0.05 * cs - jy, [if self.hot == Some(Zone::Go) || self.pressed == Some(Zone::Go) { 104.0 } else { 0.0 }, 2212.0, 104.0, 26.0]);
             c.text(pk(state as usize, ["Play", "", "Go on", "Play again"]), ccx, ccy - 0.05 * cs, t(16.0 * u, 600, 0.5, mint));
             c.text("or press Enter", ccx, ccy + 0.55 * cs, t(11.0 * u, 400, 0.5, WHITE.o(0.6)));
             //  the keys
@@ -527,6 +461,13 @@ impl Scene {
             c.pop();
             c.pop_alpha();
         }
+
+
+        c.layer_end();
+        c.clip_rect(fx0, fy0 + jy, fw, fh, pr);
+        c.layer_draw();
+        c.unclip();
+        c.rect_stroke(fx0 - 1.0, fy0 - 1.0 + jy, fw + 2.0, fh + 2.0, pr + 1.0, 1.2, ink.o(0.22));
 
         //  the other keys, as the launcher writes its own: each key in ink, what it does in the faint colour, a dot between them
         let keys = [("P", "pause"), ("R", "start over"), ("M", "sound"), ("Q", "close")];
@@ -556,187 +497,3 @@ impl Scene {
 }
 
 // ── the things drawn in more than one place ──
-
-/// The shell's own switch (as Settings draws it, and Vetris): its right edge at rx.
-fn switch(c: &mut Canvas, k: &K, rx: f32, cy: f32, kk: f32, press: f32, acc: Col) {
-    let (u, ink) = (k.u, k.th.ink);
-    let sm = (4.0 * kk * (1.0 - kk)).clamp(0.0, 1.0);
-    let sw = (34.0 + 4.0 * kk) * u;
-    let scx = rx - sw / 2.0;
-    let sl = scx - sw / 2.0;
-    let skx = sl + 11.0 * u + kk * (sw - 22.0 * u);
-    let skw = (17.0 + 9.0 * sm + 7.0 * press) * u;
-    let skh = (17.0 - 3.0 * sm - 2.0 * press) * u;
-    let k01 = kk.clamp(0.0, 1.0);
-    let cr = (11.0 - 2.0 * kk) * u;
-    c.shadow(sl, cy - 11.0 * u, sw, 22.0 * u, cr, 0.0, 0.0, 10.0 * u * k01, acc.o(0.48 * k01));
-    c.rectc(scx, cy, sw, 22.0 * u, cr, mix(k.th.off, acc, k01));
-    c.rect_stroke(sl + 0.6, cy - 11.0 * u + 0.6, sw - 1.2, 22.0 * u - 1.2, cr, 1.0, WHITE.o(0.16 * k01 * 0.6));
-    c.clip_rect(sl, cy - 11.0 * u, sw, 22.0 * u, cr);
-    c.rect(sl - 6.0 * u, cy - 18.0 * u, sw + 12.0 * u, 9.0 * u, 0.0, BLACK.o(0.55 * (1.0 - kk) * 0.5));
-    c.rect(sl - 6.0 * u, cy - 15.0 * u, sw + 12.0 * u, 5.0 * u, 0.0, BLACK.o(0.55 * (1.0 - kk) * 0.45));
-    c.rect(sl, cy + 9.5 * u, sw, 1.5 * u, 0.0, ink.o(0.12 * (1.0 - kk)));
-    let gr = (6.0 + 8.0 * kk + 4.0 * sm) * u;
-    let go = 0.22 * kk + 0.28 * sm;
-    c.ellipse(skx, cy, gr * 1.3, ink.o(go * 0.28));
-    c.ellipse(skx, cy, gr * 0.95, ink.o(go * 0.34));
-    c.ellipse(skx, cy, gr * 0.62, ink.o(go * 0.4));
-    for i in 0..8 {
-        c.rectc(sl + (4.5 + 5.0 * i as f32 - (kk - 0.5) * 9.0) * u, cy, 1.2 * u, 9.0 * u, 0.6 * u, ink.o(0.24 * sm));
-    }
-    //  the pencil's hatching, up to the knob, while it is on
-    for i in 0..9 {
-        let hx = sl + 6.6 * u + i as f32 * (sw - 13.2 * u) / 8.0;
-        c.line(hx + 0.5 * u * sd(i as f32 * 132.0), cy - 7.0 * u, hx - 0.8 * u, cy + 7.0 * u, 0.9 * u, ink.o(0.2 * kk * ((skx - hx) / (4.0 * u) + 0.5).clamp(0.0, 1.0)));
-    }
-    c.unclip();
-    //  its outline, in pencil
-    c.rectc_stroke(scx, cy, sw, 22.0 * u, 11.0 * u, 1.3 * u, ink.o(0.6));
-    c.rectc_stroke(scx + 0.35 * u, cy + 0.28 * u, sw, 22.0 * u, 11.0 * u, 0.9 * u, ink.o(0.2));
-    c.shadow(skx - skw / 2.0, cy - skh / 2.0, skw, skh, skh / 2.0, 0.0, 2.0 * u, 5.0 * u, BLACK.o(0.26));
-    c.rectc(skx, cy, skw, skh, (8.5 - 2.0 * k01 - 1.5 * sm) * u, ink);
-}
-
-/// The shell's pill (a verb), as Vetris and Settings draw it: a veil, a crooked double outline in pencil that is redrawn under the pointer.
-fn pill(c: &mut Canvas, k: &K, cx: f32, cy: f32, w: f32, h: f32, hot: f32, a: f32) {
-    let (u, ink) = (k.u, k.th.ink);
-    let fr = if a > 0.02 { (k.time * 5.0).floor() } else { 0.0 };
-    let jt = (0.18 + 0.25 * a) * u;
-    let (x0, x1, y0, y1) = (cx - w / 2.0, cx + w / 2.0, cy - h / 2.0, cy + h / 2.0);
-    let r = h / 2.0;
-    let fo = 0.26 + 0.12 * hot;
-    let o = (3.0 * fo).clamp(0.0, 1.0);
-    c.rectc(cx, cy, w, h, r, k.th.mint.o(fo));
-    let j = |m: f32, n: f32| jt * sd(fr * m + n);
-    let outline = |b: f32| {
-        Pa::at(0.0, 0.0)
-            .m(x0 + r + j(57.0, b), y0 + j(62.0, b + 60.0))
-            .l(x1 - r + j(64.0, b + 100.0), y0 + j(69.0, b + 160.0))
-            .c(x1 + j(71.0, b + 200.0), y0 + r + j(76.0, b + 260.0), x1 + j(72.0, b + 300.0), y0 + j(77.0, b + 360.0))
-            .l(x1 + j(47.0, b + 400.0), y1 - r + j(52.0, b + 460.0))
-            .c(x1 - r + j(48.0, b + 500.0), y1 + j(53.0, b + 560.0), x1 + j(54.0, b + 600.0), y1 + j(59.0, b + 660.0))
-            .l(x0 + r + j(66.0, b + 700.0), y1 + j(51.0, b + 760.0))
-            .c(x0 + j(58.0, b + 800.0), y1 - r + j(63.0, b + 860.0), x0 + j(49.0, b + 900.0), y1 + j(55.0, b + 960.0))
-            .l(x0 + j(61.0, b + 1000.0), y0 + r + j(46.0, b + 1060.0))
-            .c(x0 + r + j(57.0, b), y0 + j(62.0, b + 60.0), x0 + j(68.0, b + 1100.0), y0 + j(73.0, b + 1160.0))
-    };
-    c.stroke(outline(71000.0), 1.3 * u, ink.o(0.6 * o));
-    c.push_move(0.35 * u, 0.28 * u);
-    c.stroke(outline(72000.0), 0.9 * u, ink.o(0.2 * o));
-    c.pop();
-}
-
-/// A fish, its nose to the left: `q` its size, `col` its colour, `ph` where its tail is in its wag (degrees). A forked tail with rays, a fin on
-/// its back and one at its side, a pale belly, scales, a gill, a mouth, and a round eye with a glint.
-pub fn fish(c: &mut Canvas, k: &K, x: f32, y: f32, q: f32, col: Col, ph: f32) {
-    let u = k.u;
-    let fd = mix(col, BLACK, 0.28);
-    let fl = mix(col, WHITE, 0.55);
-    let wg = 0.12 * q * sd(ph);
-    //  the tail
-    c.fill(Pa::at(x + 0.9 * q, y).m(-0.2 * q, 0.0).l(0.85 * q, -0.72 * q + wg).c(0.85 * q, 0.72 * q + wg, 0.35 * q, wg).z(), fd);
-    c.line(x + 1.05 * q, y - 0.08 * q, x + 1.5 * q, y - 0.4 * q + wg, 1.1 * u, col.o(0.8));
-    c.line(x + 1.05 * q, y + 0.08 * q, x + 1.5 * q, y + 0.4 * q + wg, 1.1 * u, col.o(0.8));
-    //  the fin on its back
-    c.fill(Pa::at(x + 0.1 * q, y - 0.6 * q).m(-0.55 * q, 0.1 * q).c(0.6 * q, 0.12 * q, 0.3 * q, -0.62 * q).z(), fd);
-    //  the body, its belly, and the light on its back
-    c.oval(x, y, q * 1.15, q * 0.72, col);
-    c.oval(x - 0.05 * q, y + 0.26 * q, 0.8 * q * 1.12, 0.8 * q * 0.42, fl.o(0.6));
-    c.oval(x - 0.2 * q, y - 0.36 * q, 0.5 * q * 1.4, 0.5 * q * 0.3, WHITE.o(0.4));
-    //  scales, and the gill
-    for i in 0..5 {
-        c.ring(x + pk(i, [0.12, 0.48, -0.06, 0.3, 0.66]) * q, y + pk(i, [-0.14, -0.14, 0.1, 0.1, 0.1]) * q, 0.15 * q, 0.15 * q, 1.1 * u, fd.o(0.45));
-    }
-    c.stroke(Pa::at(x - 0.34 * q, y).m(0.0, -0.36 * q).c(0.0, 0.34 * q, 0.24 * q, 0.0), 1.4 * u, fd);
-    //  the fin at its side
-    c.fill(Pa::at(x + 0.05 * q, y + 0.22 * q).m(-0.1 * q, 0.0).c(0.45 * q, 0.34 * q, 0.3 * q, 0.02 * q).c(-0.1 * q, 0.0, 0.05 * q, 0.3 * q).z(), fd.o(0.85));
-    //  the face
-    c.ellipse(x - 0.62 * q, y - 0.12 * q, 0.21 * q, WHITE);
-    c.ellipse(x - 0.66 * q, y - 0.1 * q, 0.12 * q, hex(0x1a1a1a));
-    c.ellipse(x - 0.7 * q, y - 0.15 * q, 0.045 * q, WHITE);
-    c.line(x - 1.1 * q, y + 0.14 * q, x - 0.9 * q, y + 0.2 * q, 1.3 * u, hex(0x1a1a1a).o(0.7));
-}
-
-const STAR: [(f32, f32); 10] = [(0.0, -1.0), (0.265, -0.364), (0.951, -0.309), (0.428, 0.139), (0.588, 0.809), (0.0, 0.45), (-0.588, 0.809), (-0.428, 0.139), (-0.951, -0.309), (-0.265, -0.364)];
-fn star_path(x: f32, y: f32, q: f32) -> Pa {
-    let mut p = Pa::at(x, y).m(STAR[0].0 * q, STAR[0].1 * q);
-    for (sx, sy) in &STAR[1..] {
-        p = p.l(sx * q, sy * q);
-    }
-    p.z()
-}
-
-/// A star with a face, `q` from its middle to a point.
-pub fn star_face(c: &mut Canvas, k: &K, x: f32, y: f32, q: f32) {
-    let u = k.u;
-    c.fill(star_path(x, y, q), k.goldc);
-    c.stroke(star_path(x, y, q), 1.4 * u, mix(k.goldc, hex(0xa85a00), 0.7));
-    c.fill(star_path(x - 0.1 * q, y - 0.12 * q, 0.42 * q), WHITE.o(0.55));
-    c.oval(x - 0.2 * q, y + 0.02 * q, 0.09 * q, 0.135 * q, hex(0x1a1a1a));
-    c.oval(x + 0.2 * q, y + 0.02 * q, 0.09 * q, 0.135 * q, hex(0x1a1a1a));
-    c.stroke(Pa::at(x, y + 0.26 * q).m(-0.12 * q, 0.0).c(0.12 * q, 0.0, 0.0, 0.12 * q), 1.5 * u, hex(0x1a1a1a));
-}
-
-/// A plain star, for a burst of them.
-pub fn spark5(c: &mut Canvas, k: &K, x: f32, y: f32, q: f32, col: Col) {
-    c.fill(star_path(x, y, q), col);
-    c.stroke(star_path(x, y, q), 1.2 * k.u, mix(col, hex(0xa85a00), 0.6));
-}
-
-/// A small shark, its nose to the right: a fin on its back, a forked tail, a pale belly, gills, an eye and a grin of teeth.
-pub fn shark_icon(c: &mut Canvas, k: &K, x: f32, y: f32, q: f32) {
-    let u = k.u;
-    let sc = hex(0x6f93b5);
-    let sdk = mix(sc, BLACK, 0.3);
-    c.fill(Pa::at(x - 0.8 * q, y).m(0.1 * q, 0.0).l(-0.55 * q, -0.6 * q).l(-0.3 * q, 0.0).l(-0.55 * q, 0.5 * q).z(), sdk);
-    c.fill(Pa::at(x - 0.1 * q, y - 0.4 * q).m(-0.35 * q, 0.05 * q).l(-0.15 * q, -0.6 * q).l(0.35 * q, 0.05 * q).z(), sdk);
-    c.oval(x, y, q, q * 0.52, sc);
-    c.oval(x + 0.1 * q, y + 0.2 * q, 0.8 * q, 0.8 * q * 0.32, WHITE.o(0.85));
-    c.ring(x, y, q, q * 0.52, 1.2 * u, sdk);
-    for g in 0..3 {
-        let gf = g as f32;
-        c.line(x + (0.05 + 0.13 * gf) * q, y - 0.2 * q, x + 0.13 * gf * q, y + 0.12 * q, 1.1 * u, sdk);
-    }
-    c.ellipse(x + 0.6 * q, y - 0.14 * q, 0.09 * q, hex(0x1a1a1a));
-    c.fill(Pa::at(x + 0.55 * q, y + 0.16 * q).m(-0.3 * q, 0.0).l(-0.22 * q, 0.14 * q).l(-0.14 * q, 0.0).l(-0.06 * q, 0.14 * q).l(0.02 * q, 0.0).l(0.1 * q, 0.14 * q).l(0.18 * q, 0.0).l(0.26 * q, 0.12 * q).l(0.32 * q, 0.0).z(), WHITE);
-    c.line(x + 0.25 * q, y + 0.16 * q, x + 0.9 * q, y + 0.14 * q, 1.2 * u, hex(0x1a1a1a));
-}
-
-/// A sprig of catnip: a stalk, three pairs of toothed leaves, and a spike of small purple flowers.
-pub fn nip(c: &mut Canvas, k: &K, x: f32, y: f32, q: f32) {
-    let u = k.u;
-    let nd = mix(k.nipc, BLACK, 0.3);
-    c.stroke(Pa::at(x, y).m(0.0, 0.95 * q).c(0.04 * q, -0.5 * q, -0.12 * q, 0.2 * q), 0.12 * q, nd);
-    for l in 0..6 {
-        let s = (l % 2) as f32 * 2.0 - 1.0;
-        let ly = y + (0.55 - 0.36 * (l / 2) as f32) * q;
-        let lw = (0.62 - 0.1 * (l / 2) as f32) * q;
-        c.fill(Pa::at(x, ly).m(0.0, 0.0).c(s * lw, -0.22 * q, s * lw * 0.45, -0.42 * q).c(0.0, 0.0, s * lw * 0.6, 0.16 * q).z(), k.nipc);
-        c.stroke(Pa::at(x, ly).m(0.0, 0.0).c(s * lw, -0.22 * q, s * lw * 0.45, -0.42 * q).c(0.0, 0.0, s * lw * 0.6, 0.16 * q), 1.1 * u, nd);
-        c.line(x, ly, x + s * lw * 0.8, ly - 0.17 * q, u, nd);
-    }
-    for f in 0..5 {
-        let m = (f % 2) as f32;
-        c.ellipse(x + 0.04 * q + (m - 0.5) * 0.2 * q, y - (0.5 + 0.13 * f as f32) * q, (0.13 - 0.012 * f as f32) * q, mix(hex(0xb48cff), WHITE, 0.25 * m));
-    }
-}
-
-/// A heart: `q` its size, `on` when it is still Peek's; `fill`: one on its way back, which fills from the foot.
-fn heart(c: &mut Canvas, k: &K, x: f32, y: f32, q: f32, on: bool, fill: f32) {
-    let shape = |c: &mut Canvas, col: Col| {
-        c.fill(Pa::at(x, y).circle(-0.5 * q, -0.3 * q, 0.58 * q).circle(0.5 * q, -0.3 * q, 0.58 * q).m(-1.04 * q, -0.05 * q).l(1.04 * q, -0.05 * q).l(0.0, 1.05 * q).z(), col);
-    };
-    c.push_alpha(if on { 1.0 } else { 0.22 });
-    shape(c, if on { k.heartc } else { k.th.ink });
-    if on {
-        c.ellipse(x - 0.6 * q, y - 0.45 * q, 0.18 * q, WHITE.o(0.6));
-    }
-    c.pop_alpha();
-    if fill > 0.01 && !on {
-        c.push_alpha(0.75);
-        c.clip_rect(x - 1.2 * q, y + 1.1 * q - 2.05 * q * fill, 2.4 * q, 2.05 * q * fill, 0.0);
-        shape(c, k.heartc);
-        c.unclip();
-        c.pop_alpha();
-    }
-}

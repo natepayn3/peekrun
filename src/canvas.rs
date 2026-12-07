@@ -2,10 +2,6 @@
 //! premultiplied on the way out; coordinates are logical pixels, y down.
 
 use crate::text::Font;
-use lyon::math::point;
-use lyon::path::Path;
-use lyon::tessellation::{BuffersBuilder, FillOptions, FillRule, FillTessellator, FillVertex, LineCap, LineJoin, StrokeOptions, StrokeTessellator, StrokeVertex, VertexBuffers};
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Col {
     pub r: f32,
@@ -41,26 +37,16 @@ pub struct Vertex {
     pub color: [f32; 4],
 }
 
-/// One corner of a box the ground's shader paints (ground.wgsl).
-#[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-pub struct GVertex {
-    pub pos: [f32; 2],
-    pub local: [f32; 2],
-    pub size: [f32; 2],
-    pub a: [f32; 4],
-    pub b: [f32; 4],
-    pub color: [f32; 4],
-    pub color2: [f32; 4],
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
     Solid,
     Image,
-    Ground,
     ClipPush,
     ClipPop,
+    /// What follows, up to `LayerEnd`, is drawn small (see `Canvas::layer_begin`); `Layer` is where that small picture is shown.
+    LayerBegin,
+    LayerEnd,
+    Layer,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -106,63 +92,6 @@ impl From<Col> for Paint<'_> {
     }
 }
 
-/// A path being said: `m`ove, `l`ine, `c`urve (to a point, by way of another), `z` to close. Its points are counted from where it is `at`.
-pub struct Pa {
-    b: lyon::path::path::Builder,
-    ox: f32,
-    oy: f32,
-    open: bool,
-}
-impl Pa {
-    pub fn at(x: f32, y: f32) -> Pa {
-        Pa { b: Path::builder(), ox: x, oy: y, open: false }
-    }
-    pub fn m(mut self, x: f32, y: f32) -> Pa {
-        if self.open {
-            self.b.end(false);
-        }
-        self.b.begin(point(self.ox + x, self.oy + y));
-        self.open = true;
-        self
-    }
-    pub fn l(mut self, x: f32, y: f32) -> Pa {
-        self.b.line_to(point(self.ox + x, self.oy + y));
-        self
-    }
-    pub fn c(mut self, x: f32, y: f32, vx: f32, vy: f32) -> Pa {
-        self.b.quadratic_bezier_to(point(self.ox + vx, self.oy + vy), point(self.ox + x, self.oy + y));
-        self
-    }
-    /// A whole circle, going round the way a path's own points should for the two to be filled as one.
-    pub fn circle(mut self, x: f32, y: f32, r: f32) -> Pa {
-        if self.open {
-            self.b.end(false);
-            self.open = false;
-        }
-        let n = 28;
-        for i in 0..n {
-            let (s, c) = (i as f32 / n as f32 * std::f32::consts::TAU).sin_cos();
-            let p = point(self.ox + x + r * c, self.oy + y + r * s);
-            if i == 0 { self.b.begin(p); } else { self.b.line_to(p); }
-        }
-        self.b.end(true);
-        self
-    }
-    pub fn z(mut self) -> Pa {
-        if self.open {
-            self.b.end(true);
-            self.open = false;
-        }
-        self
-    }
-    fn build(mut self) -> Path {
-        if self.open {
-            self.b.end(false);
-        }
-        self.b.build()
-    }
-}
-
 pub struct TextOpts<'a> {
     pub size: f32,
     pub weight: u16,
@@ -177,7 +106,6 @@ pub struct TextOpts<'a> {
 pub struct Canvas {
     pub verts: Vec<Vertex>,
     pub idx: Vec<u32>,
-    pub gverts: Vec<GVertex>,
     pub cmds: Vec<Cmd>,
     pub font: Font,
     xf: Vec<Xf>,
@@ -185,17 +113,17 @@ pub struct Canvas {
     clips: Vec<(u32, u32)>,
     pts: Vec<[f32; 2]>,
     tri: Vec<u32>,
-    fill: FillTessellator,
-    stroke: StrokeTessellator,
-    geom: VertexBuffers<[f32; 2], u32>,
+    /// The small picture of this frame, if there is one: the box it fills (real pixels: left, top, width, height) and how many pixels it has.
+    pub layer: Option<([f32; 4], [u32; 2])>,
+    grid: f32,
 }
 
 impl Canvas {
     pub fn new() -> Canvas {
         Canvas {
-            verts: Vec::new(), idx: Vec::new(), gverts: Vec::new(), cmds: Vec::new(), font: Font::new(),
+            verts: Vec::new(), idx: Vec::new(), cmds: Vec::new(), font: Font::new(),
             xf: vec![Xf::ID], alpha: vec![1.0], clips: Vec::new(), pts: Vec::new(), tri: Vec::new(),
-            fill: FillTessellator::new(), stroke: StrokeTessellator::new(), geom: VertexBuffers::new(),
+            layer: None, grid: 1.0,
         }
     }
 
@@ -203,13 +131,40 @@ impl Canvas {
     pub fn begin(&mut self, scale: f32) {
         self.verts.clear();
         self.idx.clear();
-        self.gverts.clear();
         self.cmds.clear();
         self.clips.clear();
         self.xf.clear();
         self.xf.push(Xf { a: scale, b: 0.0, c: 0.0, d: scale, e: 0.0, f: 0.0 });
         self.alpha.clear();
         self.alpha.push(1.0);
+        self.layer = None;
+        self.grid = 1.0;
+    }
+
+    /// What is drawn from here to `layer_end` goes into a small picture, `lw` by `lh` pixels with no smoothing, which fills this box: pixel
+    /// graphics. `layer_draw` then shows it. (Not inside a clip.)
+    pub fn layer_begin(&mut self, x: f32, y: f32, w: f32, h: f32, lw: u32, lh: u32) {
+        let xf = self.cur();
+        let (o, m) = (xf.ap([x, y]), xf.mag());
+        self.layer = Some(([o[0], o[1], w * m, h * m], [lw, lh]));
+        self.grid = lw as f32 / (w * m);
+        self.cmds.push(Cmd { kind: Kind::LayerBegin, start: 0, count: 0, depth: 0 });
+    }
+    pub fn layer_end(&mut self) {
+        self.grid = 1.0;
+        self.cmds.push(Cmd { kind: Kind::LayerEnd, start: 0, count: 0, depth: 0 });
+    }
+    /// The small picture, in its box.
+    pub fn layer_draw(&mut self) {
+        let Some((r, _)) = self.layer else { return };
+        let base = self.verts.len() as u32;
+        let start = self.idx.len() as u32;
+        let a = self.al();
+        for (px, py, u, v) in [(r[0], r[1], 0.0, 0.0), (r[0] + r[2], r[1], 1.0, 0.0), (r[0] + r[2], r[1] + r[3], 1.0, 1.0), (r[0], r[1] + r[3], 0.0, 1.0)] {
+            self.verts.push(Vertex { pos: [px, py], uv: [u, v], color: [a, a, a, a] });
+        }
+        self.idx.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+        self.cmd(Kind::Layer, start, 6);
     }
 
     fn cur(&self) -> Xf {
@@ -218,24 +173,14 @@ impl Canvas {
     fn al(&self) -> f32 {
         *self.alpha.last().unwrap()
     }
-    /// How many real pixels a logical one is, here.
+    /// How many real pixels a logical one is, here (the small picture's own pixels, inside one).
     fn px(&self) -> f32 {
-        self.cur().mag()
+        self.cur().mag() * self.grid
     }
 
     // ── groups ──
     pub fn push_move(&mut self, dx: f32, dy: f32) {
         let x = self.cur().then(Xf { e: dx, f: dy, ..Xf::ID });
-        self.xf.push(x);
-    }
-    pub fn push_scale(&mut self, px: f32, py: f32, sx: f32, sy: f32) {
-        let x = self.cur().then(Xf { a: sx, b: 0.0, c: 0.0, d: sy, e: px - sx * px, f: py - sy * py });
-        self.xf.push(x);
-    }
-    /// Turned about a point, clockwise as seen, in degrees.
-    pub fn push_rot(&mut self, px: f32, py: f32, deg: f32) {
-        let (s, c) = deg.to_radians().sin_cos();
-        let x = self.cur().then(Xf { a: c, b: s, c: -s, d: c, e: px - c * px + s * py, f: py - s * px - c * py });
         self.xf.push(x);
     }
     pub fn pop(&mut self) {
@@ -259,7 +204,7 @@ impl Canvas {
         }
         let depth = self.clips.len() as u32;
         if let Some(l) = self.cmds.last_mut() {
-            if l.kind == kind && l.depth == depth && (kind == Kind::Solid || kind == Kind::Image || kind == Kind::Ground) && l.start + l.count == start {
+            if l.kind == kind && l.depth == depth && (kind == Kind::Solid || kind == Kind::Image) && l.start + l.count == start {
                 l.count += count;
                 return;
             }
@@ -465,10 +410,6 @@ impl Canvas {
         self.strip((n + 1) * 4);
         self.emit(&Paint::Solid(c), Kind::Solid);
     }
-    pub fn rectc_stroke(&mut self, cx: f32, cy: f32, w: f32, h: f32, r: f32, sw: f32, c: Col) {
-        self.rect_stroke(cx - w * 0.5, cy - h * 0.5, w, h, r, sw, c);
-    }
-
     /// Something thinner than a real pixel is drawn a pixel wide and that much fainter.
     fn thin(&self, w: f32, c: Col) -> (f32, Col) {
         let px = self.px();
@@ -503,55 +444,6 @@ impl Canvas {
         self.emit(&Paint::Solid(c), Kind::Solid);
     }
 
-    pub fn fill<'a>(&mut self, pa: Pa, p: impl Into<Paint<'a>>) {
-        let paint = p.into();
-        if let Paint::Solid(c) = &paint {
-            if c.a * self.al() <= 0.003 {
-                return;
-            }
-        }
-        let path = pa.build();
-        self.geom.vertices.clear();
-        self.geom.indices.clear();
-        let tol = (0.12 / self.px()).max(0.001);
-        let _ = self.fill.tessellate_path(&path, &FillOptions::tolerance(tol).with_fill_rule(FillRule::NonZero), &mut BuffersBuilder::new(&mut self.geom, |v: FillVertex| [v.position().x, v.position().y]));
-        std::mem::swap(&mut self.pts, &mut self.geom.vertices);
-        std::mem::swap(&mut self.tri, &mut self.geom.indices);
-        self.emit(&paint, Kind::Solid);
-    }
-
-    pub fn stroke(&mut self, pa: Pa, w: f32, c: Col) {
-        let (w, c) = self.thin(w, c);
-        if w <= 0.0 || c.a * self.al() <= 0.003 {
-            return;
-        }
-        let path = pa.build();
-        self.geom.vertices.clear();
-        self.geom.indices.clear();
-        let tol = (0.12 / self.px()).max(0.001);
-        let o = StrokeOptions::tolerance(tol).with_line_width(w).with_line_cap(LineCap::Round).with_line_join(LineJoin::Round);
-        let _ = self.stroke.tessellate_path(&path, &o, &mut BuffersBuilder::new(&mut self.geom, |v: StrokeVertex| [v.position().x, v.position().y]));
-        std::mem::swap(&mut self.pts, &mut self.geom.vertices);
-        std::mem::swap(&mut self.tri, &mut self.geom.indices);
-        self.emit(&Paint::Solid(c), Kind::Solid);
-    }
-
-    /// A soft shadow of a box: the box grown and faded, a few times over.
-    pub fn shadow(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, dx: f32, dy: f32, blur: f32, c: Col) {
-        if c.a <= 0.003 {
-            return;
-        }
-        if blur <= 0.5 {
-            self.rect(x + dx, y + dy, w, h, r, c);
-            return;
-        }
-        let n = 7;
-        for i in 0..n {
-            let g = blur * (1.0 - (i as f32 + 0.5) / n as f32 * 2.0);
-            self.rect(x + dx - g, y + dy - g, w + 2.0 * g, h + 2.0 * g, (r + g).max(0.0), c.o(1.0 / n as f32 * 1.15));
-        }
-    }
-
     // ── clipping: only what falls inside the shape shows, until `unclip` ──
     pub fn clip_rect(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32) {
         self.geo_rbox(x, y, w.max(0.0), h.max(0.0), r);
@@ -577,6 +469,11 @@ impl Canvas {
 
     /// A piece of the picture (`uv`: left, top, right, bottom, 0 to 1) in a box.
     pub fn image(&mut self, x: f32, y: f32, w: f32, h: f32, uv: [f32; 4], alpha: f32) {
+        self.image_tint(x, y, w, h, uv, alpha, [1.0; 3]);
+    }
+
+    /// The same, its colours multiplied by `tint` (the night on what is far off).
+    pub fn image_tint(&mut self, x: f32, y: f32, w: f32, h: f32, uv: [f32; 4], alpha: f32, tint: [f32; 3]) {
         let a = alpha.clamp(0.0, 1.0) * self.al();
         if a <= 0.003 {
             return;
@@ -584,7 +481,7 @@ impl Canvas {
         let xf = self.cur();
         let base = self.verts.len() as u32;
         let start = self.idx.len() as u32;
-        let col = [a, a, a, a];
+        let col = [tint[0] * a, tint[1] * a, tint[2] * a, a];
         for (px, py, u, v) in [(x, y, uv[0], uv[1]), (x + w, y, uv[2], uv[1]), (x + w, y + h, uv[2], uv[3]), (x, y + h, uv[0], uv[3])] {
             self.verts.push(Vertex { pos: xf.ap([px, py]), uv: [u, v], color: col });
         }
@@ -592,19 +489,86 @@ impl Canvas {
         self.cmd(Kind::Image, start, 6);
     }
 
-    /// A box the ground's shader paints: eight numbers and two colours for it (ground.wgsl).
-    pub fn ground(&mut self, x: f32, y: f32, w: f32, h: f32, a: [f32; 4], b: [f32; 4], c1: Col, c2: Col) {
-        let xf = self.cur();
-        let al = self.al();
-        let start = self.gverts.len() as u32;
-        let corner = |px: f32, py: f32| GVertex { pos: xf.ap([x + px, y + py]), local: [px, py], size: [w, h], a, b, color: [c1.r, c1.g, c1.b, al], color2: [c2.r, c2.g, c2.b, 1.0] };
-        let q = [corner(0.0, 0.0), corner(w, 0.0), corner(w, h), corner(0.0, 0.0), corner(w, h), corner(0.0, h)];
-        self.gverts.extend_from_slice(&q);
-        self.cmd(Kind::Ground, start, 6);
+    // ── words ──
+    /// In the small picture: how many of its pixels a letter's dot is for words this size, and how big one of its pixels is.
+    fn pixel_scale(&self, size: f32) -> (usize, f32) {
+        let dot = 1.0 / self.px();
+        (((size / dot) / 9.0).round().max(1.0) as usize, dot)
+    }
+    /// How wide words are, in the small picture's pixels, `k` of them to a dot. Heavy ones are struck twice, a pixel apart: only where a dot
+    /// is two pixels or more, or the letters would close up.
+    fn pixel_wide(s: &str, weight: u16, k: usize) -> usize {
+        let bold = (weight >= 700 && k >= 2) as usize;
+        s.chars().map(|c| (crate::pixfont::width(c) + 1) * k + bold).sum::<usize>().saturating_sub(k)
+    }
+    /// Words in the small picture: marked on a grid of its pixels, then what is round them (the marks grown), then the letters, in runs along each row.
+    fn pixel_text(&mut self, s: &str, x: f32, y: f32, o: TextOpts) -> f32 {
+        let (k, dot) = self.pixel_scale(o.size);
+        let bold = (o.weight >= 700 && k >= 2) as usize;
+        let wide = Self::pixel_wide(s, o.weight, k);
+        let grow = o.outline.filter(|(w, c)| *w > 0.0 && c.a > 0.003).map_or(0, |(w, _)| ((w / dot).round().max(1.0) as usize).min(k)); // (no thicker than a dot of the letters: they stay open)
+        let dys: Vec<i32> = s.chars().enumerate().map(|(n, _)| o.letter_dy.map_or(0, |f| (f(n) / dot).round() as i32)).collect();
+        let pad = grow + dys.iter().map(|d| d.unsigned_abs() as usize).max().unwrap_or(0) + 1;
+        let (gw, gh) = (wide + 2 * pad, 9 * k + 2 * pad);
+        let mut on = vec![false; gw * gh];
+        let mut cx = pad;
+        for (n, ch) in s.chars().enumerate() {
+            for (r, row) in crate::pixfont::glyph(ch).split('/').enumerate() {
+                for (i, b) in row.bytes().enumerate() {
+                    if b != b'#' {
+                        continue;
+                    }
+                    let (px0, py0) = (cx + i * k, (pad as i32 + dys[n]) as usize + r * k);
+                    for yy in py0..py0 + k {
+                        on[yy * gw + px0..yy * gw + px0 + k + bold].fill(true);
+                    }
+                }
+            }
+            cx += (crate::pixfont::width(ch) + 1) * k + bold;
+        }
+        let left = ((x - wide as f32 * dot * o.ax) / dot).round() * dot - pad as f32 * dot;
+        let top = ((y - 3.5 * k as f32 * dot) / dot).round() * dot - pad as f32 * dot;
+        let runs = |cv: &mut Canvas, cells: &[bool], paint: &Paint| {
+            for r in 0..gh {
+                let row = &cells[r * gw..(r + 1) * gw];
+                let mut i = 0;
+                while i < gw {
+                    if !row[i] {
+                        i += 1;
+                        continue;
+                    }
+                    let j = (i..gw).find(|&j| !row[j]).unwrap_or(gw);
+                    cv.geo_rbox(left + i as f32 * dot, top + r as f32 * dot, (j - i) as f32 * dot, dot, 0.0);
+                    cv.emit(paint, Kind::Solid);
+                    i = j;
+                }
+            }
+        };
+        if let (true, Some((_, oc))) = (grow > 0, o.outline) {
+            // grown: along the rows, then down the columns
+            let mut a = vec![false; gw * gh];
+            for r in 0..gh {
+                for i in 0..gw {
+                    a[r * gw + i] = (i.saturating_sub(grow)..(i + grow + 1).min(gw)).any(|j| on[r * gw + j]);
+                }
+            }
+            let mut b = vec![false; gw * gh];
+            for r in 0..gh {
+                for i in 0..gw {
+                    b[r * gw + i] = (r.saturating_sub(grow)..(r + grow + 1).min(gh)).any(|q| a[q * gw + i]);
+                }
+            }
+            runs(self, &b, &Paint::Solid(oc));
+        }
+        runs(self, &on, &o.paint);
+        wide as f32 * dot
     }
 
-    // ── words ──
     pub fn text_width(&mut self, s: &str, size: f32, weight: u16) -> f32 {
+        if self.grid != 1.0 {
+            let (k, dot) = self.pixel_scale(size);
+            return Self::pixel_wide(s, weight, k) as f32 * dot;
+        }
         self.font.shape(s, weight).width * size
     }
 
@@ -612,6 +576,10 @@ impl Canvas {
     pub fn text(&mut self, s: &str, x: f32, y: f32, o: TextOpts) -> f32 {
         if s.is_empty() {
             return 0.0;
+        }
+        // in the small picture: its own letters, dot by dot
+        if self.grid != 1.0 {
+            return self.pixel_text(s, x, y, o);
         }
         let run = self.font.shape(s, o.weight);
         let width = run.width * o.size;

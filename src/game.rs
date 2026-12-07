@@ -77,6 +77,7 @@ pub enum Snd {
     Boom,
     Shark,
     Mark,
+    Wind,
 }
 
 #[derive(Clone, Debug)]
@@ -261,6 +262,10 @@ pub struct Game {
     pad_start: bool,
     typed: String,
     pub nite: f32,
+    /// The desert's wind, 0 to 1: now and then it blows against her for a couple of seconds, full of sand, and she is slower into it.
+    pub wind: f32,
+    gust: f32,    // how long this gust still blows
+    gust_in: f32, // and how long until the next
     pub newbest: bool,
     pub final_text: String,
     pub bid: u32,
@@ -304,7 +309,7 @@ impl Game {
             state: TITLE, cols: HashMap::new(), ground: vec![], plats: vec![], fish: vec![], foes: vec![], items: vec![], haz: vec![], next_item: 0.0,
             clock: 0.0, zone: 750.0, skip: 0, land0: 0, bio: 0, regen: 0.0, gen_x: 0, gen_h: 2, last_pit: true, uid: 0, cam: 0.0, p: Peek::default(),
             hearts: 3, max_hearts: 3, fish_n: 0, stomps: 0, far: START, best: 0, streak: 0, streak_t: 0.0, pop: String::new(), pop_t: 9.0, muted: false,
-            demo: false, still: false, easy: false, pad_a: false, pad_x: false, pad_start: false, typed: String::new(), nite: 0.0, newbest: false,
+            demo: false, still: false, easy: false, pad_a: false, pad_x: false, pad_start: false, typed: String::new(), nite: 0.0, wind: 0.0, gust: 0.0, gust_in: 3.0, newbest: false,
             final_text: String::new(), bid: 0, gx: 0.0, gy: 0.0, sx: 0.0, sy: 0.0, events: vec![], rng: Rng::new(seed),
         };
         g.new_world(None);
@@ -692,6 +697,7 @@ impl Game {
     /// she has eaten and how far she got kept.
     fn new_world(&mut self, from: Option<f32>) {
         let at = from.unwrap_or(0.0);
+        (self.wind, self.gust, self.gust_in) = (0.0, 0.0, 3.5);
         self.cols.clear();
         self.ground.clear();
         self.plats.clear();
@@ -1033,12 +1039,16 @@ impl Game {
         // on ice (the ground's, not a ledge's) she is slow to start and slower to stop
         let icy = self.p.on && self.p.ride.is_none() && self.biome(self.p.x) == 1;
         let cam = self.cam;
+        let wind = self.wind;
         let p = &mut self.p;
+        // into the wind she is slower (less so in the air: a jump still carries), with it a little faster, and standing she is pushed back
+        let into = if p.on { 0.45 } else { 0.2 } * wind;
         if dir != 0.0 {
-            p.vx = approach(p.vx, dir * maxv, if icy { 15.0 } else if p.on { 55.0 } else { 34.0 } * dt);
+            let want = if dir > 0.0 { maxv * (1.0 - into) } else { -maxv * (1.0 + 0.2 * wind) };
+            p.vx = approach(p.vx, want, if icy { 15.0 } else if p.on { 55.0 } else { 34.0 } * dt);
             p.dir = dir;
         } else {
-            p.vx = approach(p.vx, 0.0, if icy { 5.0 } else if p.on { 48.0 } else { 10.0 } * dt);
+            p.vx = approach(p.vx, -2.2 * wind, if icy { 5.0 } else if p.on { 48.0 } else { 10.0 } * dt);
         }
         // jumping: asked a little early or a little late still counts, and letting go cuts it short
         p.buf = (p.buf - dt).max(0.0);
@@ -1341,10 +1351,30 @@ impl Game {
         let land = self.biome(self.p.x);
         if land != self.bio {
             self.bio = land;
+            self.gust = 0.0;
+            self.gust_in = 3.5;
             self.shout(LAND_NAMES[land as usize]);
             self.snd(Snd::Mark);
             self.emit(Ev::Music);
         }
+
+        // the desert's wind: a gust of two seconds and a half, then six to twelve of calm
+        if self.bio == 2 {
+            if self.gust > 0.0 {
+                self.gust -= dt;
+            } else {
+                self.gust_in -= dt;
+                if self.gust_in <= 0.0 {
+                    self.gust = 2.6;
+                    self.gust_in = 6.0 + 6.0 * (self.clock * 0.618).fract();
+                    self.shout("WIND!");
+                    self.snd(Snd::Wind);
+                }
+            }
+        } else {
+            self.gust = 0.0;
+        }
+        self.wind = approach(self.wind, if self.gust > 0.0 { 1.0 } else { 0.0 }, 2.5 * dt);
 
         // the view follows her, and never goes back
         let want = self.p.x - 6.0;
@@ -1397,7 +1427,7 @@ impl Game {
 
     /// A test's: the game plays itself ($PEEK_DEMO). 2: with catnip and a star just ahead; 3: with the lands 70 m long; 4: standing still among
     /// the things in the way; 5: a shark and two critters just ahead; 6, 7, 8, 9, 0: starting in the ice, the desert, the cave, the city, the
-    /// wasteland.
+    /// wasteland. With $PEEK_LAND=0..5, any of them in that land.
     pub fn demo(&mut self, v: char) {
         if v == '3' {
             self.zone = 70.0;
@@ -1407,6 +1437,10 @@ impl Game {
         }
         if v == '0' {
             self.land0 = 5;
+        }
+        // ($PEEK_LAND=0..5: whichever it is, in that land)
+        if let Some(l) = std::env::var("PEEK_LAND").ok().and_then(|l| l.trim().parse::<i32>().ok()).filter(|l| (0..=5).contains(l)) {
+            self.land0 = l;
         }
         self.demo = true;
         self.muted = true; // a test is not to be heard
