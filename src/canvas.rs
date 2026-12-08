@@ -183,6 +183,13 @@ impl Canvas {
         let x = self.cur().then(Xf { e: dx, f: dy, ..Xf::ID });
         self.xf.push(x);
     }
+    /// What is drawn until the next `pop` is turned `deg` degrees (clockwise on the screen) about (cx, cy).
+    pub fn push_turn(&mut self, cx: f32, cy: f32, deg: f32) {
+        let (s, co) = deg.to_radians().sin_cos();
+        let turn = Xf { a: co, b: s, c: -s, d: co, e: cx - co * cx + s * cy, f: cy - s * cx - co * cy };
+        let x = self.cur().then(turn);
+        self.xf.push(x);
+    }
     pub fn pop(&mut self) {
         if self.xf.len() > 1 {
             self.xf.pop();
@@ -301,6 +308,7 @@ impl Canvas {
         let count = self.idx.len() as u32 - start;
         self.cmd(kind, start, count);
     }
+
 
     fn fan(&mut self) {
         let n = self.pts.len() as u32;

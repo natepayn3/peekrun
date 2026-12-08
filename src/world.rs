@@ -2,7 +2,7 @@
 
 use crate::canvas::*;
 use crate::fx::{Particles, Shape};
-use crate::game::{Game, GRAB_S, OVER, PLAY, SWING_S, VICTORY, WON};
+use crate::game::{Game, GRAB_S, OVER, PLAY, SHOT_G, SWING_S, VICTORY, WON};
 use crate::scene::{cd, fract, md, pk, rnd, sd, Scene, K};
 
 /// How tall the sheet of pictures is, in its own pixels: ten rows of her, 66 each, three of the bite, two of fish, and the critters (see `critter`).
@@ -26,6 +26,7 @@ pub fn draw(c: &mut Canvas, s: &mut Scene, g: &Game, k: &K) {
     ground(c, g, k);
     hazards(c, s, g, k);
     dragon(c, g, k);
+    lava(c, g, k);
     pickups(c, g, k);
     for (i, e) in g.foes_seen().enumerate() {
         critter(c, g, k, i, e);
@@ -564,20 +565,20 @@ fn dpart(c: &mut Canvas, k: &K, x: f32, y: f32, r: [f32; 4], cut: f32, alpha: f3
     }
 }
 
-/// The Bone Dragon: one of the wasteland's giants, got up again. Parts of the sheet (assets/make_dragon.py, whose OFFSET says where each one
-/// goes from where it stands on the ground): its wing behind, its ribcage (the wall), its neck of knuckles, its claw, its jaw and its skull.
-/// It rises out of the ground shaking, beats its wing, breathes, opens its mouth to spit and lifts its claw to slam; it flashes white when a
-/// bone hits it, glows from the fire inside it, and at the end shakes, falls to bits into the ground and is a heap of bones.
+/// The Bone Dragon: one of the wasteland's giants, got up again, and mostly its head: a great skull that fills most of the view, resting on
+/// the ground (assets/dragon_skull.py; make_dragon.py's OFFSET says where each part goes from where it stands). It rises out of the ground
+/// shaking and breathes; to spit or breathe fire it rears its skull up and drops its jaw, the inside of its mouth glowing; to slam it rears
+/// its whole head and brings its chin down on the ground. Its eye is a coal in its socket. It flashes white when a bone hits it, and at the
+/// end shakes, falls to bits into the ground and is a heap of bones.
 fn dragon(c: &mut Canvas, g: &Game, k: &K) {
     let Some(d) = &g.dragon else { return };
     let time = k.time;
     let (bx, gy) = (vx(k, d.x), vy(2.0));
-    if bx < -260.0 || bx > VIEW.0 + 220.0 {
+    if bx < -300.0 || bx > VIEW.0 + 300.0 {
         return;
     }
     if d.phase == 0 {
-        //  under the ground: a few bones of it stick out, and now and then the ground over it trembles
-        put(c, k, bx - 150.0, gy - 26.0, sub(at::D_PILE[0], 0.0, 70.0, 300.0, 30.0), false, 1.0, [0.8; 3]);
+        //  under the ground: nothing to see, until it rises
         return;
     }
     let pile = |c: &mut Canvas, a: f32| put(c, k, bx - 150.0, gy - 96.0, at::D_PILE[0], false, a, [1.0; 3]);
@@ -589,7 +590,7 @@ fn dragon(c: &mut Canvas, g: &Game, k: &K) {
     let rise = 1.0 - (1.0 - rise) * (1.0 - rise);
     let shake = if d.phase == 1 && d.t < 2.2 { 2.0 } else if d.phase == 3 && d.t < 1.6 { 3.0 } else { 0.0 };
     let jx = if shake > 0.0 { (sd(time * 2900.0) * shake).round() } else { 0.0 };
-    let (ox, oy) = (bx + jx, gy + ((1.0 - rise) * 310.0).round());
+    let (ox, oy) = (bx + jx, gy + ((1.0 - rise) * 340.0).round());
     let cut = if d.phase == 1 { gy + 4.0 } else { VIEW.1 };
     let flash = if d.phase == 2 { (1.0 - d.hurt / 0.16).clamp(0.0, 1.0) } else if d.phase == 3 && d.t < 1.6 { if fract(time * 10.0) < 0.5 { 0.8 } else { 0.0 } } else { 0.0 };
     let fall = |i: f32| if d.phase == 3 { ((d.t - 1.5 - 0.12 * i).max(0.0)).powi(2) * 260.0 } else { 0.0 };
@@ -598,57 +599,143 @@ fn dragon(c: &mut Canvas, g: &Game, k: &K) {
     if d.phase == 3 && d.t > 1.5 {
         pile(c, ((d.t - 1.7) / 1.0).clamp(0.0, 1.0));
     }
-    //  (it breathes: its head and neck rise and fall a pixel or two)
+    //  (it breathes: its head rises and falls a pixel or two)
     let breathe = if d.phase == 2 { (sd(time * 110.0) * 2.0).round() } else { 0.0 };
-    let wf = if d.phase == 2 { [0, 1, 2, 1][((time * 5.0) as usize) % 4] } else { 0 };
-    let part = |c: &mut Canvas, i: f32, (dx, dy): (f32, f32), r: [f32; 4], white: Option<[f32; 4]>| {
-        let (x, y) = (ox + dx, oy + dy + fall(i).round());
+    //  the skull's corner in the view, and the hinge of its jaw; how far the whole head is reared (to slam), and the skull and jaw apart (its
+    //  mouth open)
+    let (sx0, sy0) = (ox + SKULL.0, oy + SKULL.1 - LIFT + breathe);
+    let hinge = (sx0 + HINGE.0, sy0 + HINGE.1);
+    let tilt = 16.0 * d.claw;
+    let (up, down) = (tilt + 20.0 * d.mouth, tilt - 3.0 * d.mouth);
+    let dot = k.cs / TILE_PX;
+    let scr = |(x, y): (f32, f32)| (k.fx0 + x * dot, k.fy0 + k.jy + y * dot);
+    //  a point of the skull's (or the jaw's) own space, where it is in the view with the head turned `deg` about the hinge
+    let turned = |(px, py): (f32, f32), deg: f32| {
+        let (s, co) = deg.to_radians().sin_cos();
+        let (x, y) = (sx0 + px - hinge.0, sy0 + py - hinge.1);
+        (hinge.0 + co * x - s * y, hinge.1 + s * x + co * y)
+    };
+    let part = |c: &mut Canvas, i: f32, deg: f32, (dx, dy): (f32, f32), r: [f32; 4], white: [f32; 4]| {
+        let (hx, hy) = scr(hinge);
+        c.push_turn(hx, hy + fall(i).round() * dot, deg);
+        let (x, y) = (sx0 + dx, sy0 + dy + fall(i).round());
         let a = gone(i);
         dpart(c, k, x, y, r, cut3, a, tint);
-        if let Some(w) = white.filter(|_| flash > 0.0) {
-            dpart(c, k, x, y, w, cut3, a * flash, [1.0; 3]);
+        if flash > 0.0 {
+            dpart(c, k, x, y, white, cut3, a * flash, [1.0; 3]);
         }
+        c.pop();
     };
-    part(c, 4.0, (-180.0, -342.0), at::D_WING[wf], None);
-    part(c, 2.0, (-24.0, -292.0), at::D_BODY[0], Some(at::D_BODY[1]));
-    //  the fire inside its ribs, beating as a heart does (quicker when it is hurt)
-    if d.phase < 3 || d.t < 1.6 {
-        let beat = fract(time * if d.hp > 3 { 1.1 } else { 1.9 });
-        let glow = 0.35 + 0.35 * (1.0 - beat * 3.0).max(0.0) + 0.3 * flash;
-        let (hx, hy) = (k.fx0 + (ox + 90.0) * k.cs / TILE_PX, k.fy0 + k.jy + (oy - 120.0) * k.cs / TILE_PX);
-        if oy - 120.0 < gy {
-            c.ellipse(hx, hy, 1.1 * k.cs, hex(0xff6a2a).o(0.18 * glow));
-            c.ellipse(hx, hy, 0.5 * k.cs, hex(0xffb050).o(0.3 * glow));
+    //  its claw, on the ground under its jaw, holding its head up (behind the jaw): lifted about its elbow as its head rears to slam, and
+    //  down hard with it; a shadow on the ground under it
+    if d.phase == 2 || (d.phase == 1 && rise > 0.95) {
+        let (gx, gyy) = scr((ox + SKULL.0 + CLAW_X + 110.0, gy));
+        c.oval(gx, gyy, 120.0 * dot, 5.0 * dot, hex(0x1a1010).o(0.28 * (1.0 - d.claw)));
+    }
+    {
+        let (x, y) = (ox + SKULL.0 + CLAW_X, oy - CLAW_TOP + fall(2.0).round());
+        let (ex, ey) = scr((x + ELBOW.0, y + ELBOW.1));
+        c.push_turn(ex, ey, 22.0 * d.claw);
+        dpart(c, k, x, y, at::D_CLAW[0], cut3, gone(2.0), tint);
+        if flash > 0.0 {
+            dpart(c, k, x, y, at::D_CLAW[1], cut3, gone(2.0) * flash, [1.0; 3]);
         }
+        c.pop();
     }
-    //  its neck: knuckles of bone from its shoulders to its head
-    for i in 0..5 {
-        let t = i as f32 / 4.0;
-        let (p0, p1, p2) = ((40.0, -160.0), (20.0, -200.0), (-6.0, -214.0));
-        let x = (1.0 - t) * (1.0 - t) * p0.0 + 2.0 * (1.0 - t) * t * p1.0 + t * t * p2.0;
-        let y = (1.0 - t) * (1.0 - t) * p0.1 + 2.0 * (1.0 - t) * t * p1.1 + t * t * p2.1 + breathe * t;
-        part(c, 3.0, (x.round() - 13.0, y.round() - 13.0), at::D_VERT[0], Some(at::D_VERT[1]));
-    }
-    let cf = (d.claw * 2.0).round() as usize;
-    part(c, 1.0, (-108.0, -132.0), at::D_CLAW[cf], Some(at::D_CLAW[cf + 3]));
-    let jf = (d.mouth * 3.0).round() as usize;
-    part(c, 0.0, (-124.0, -272.0 + breathe), at::D_JAW[jf], Some(at::D_JAW[jf + 4]));
-    part(c, 0.0, (-124.0, -272.0 + breathe), at::D_SKULL[0], Some(at::D_SKULL[1]));
-    //  its eye, a coal in the socket (it flares when it is about to spit, and as it rises)
+    part(c, 1.0, down, (0.0, JAW_TOP), at::D_JAW[0], at::D_JAW[1]);
+    part(c, 0.0, up, (0.0, 0.0), at::D_SKULL[0], at::D_SKULL[1]);
+    //  its eye, a coal in the socket (it flares when it is about to spit, as it rises, and before it breathes fire)
     if d.phase < 3 || d.t < 1.5 {
-        let (ex, ey) = (ox - 37.0, oy - 229.0 + breathe);
+        let (ex, ey) = turned(EYE, up);
+        let ey = ey + fall(0.0);
         if ey < cut3 {
-            let lit = (0.55 + 0.45 * d.mouth.max(if d.phase == 1 { 1.0 } else { 0.0 })) * gone(0.0);
-            let (sx, sy) = (k.fx0 + ex * k.cs / TILE_PX, k.fy0 + k.jy + ey * k.cs / TILE_PX);
-            c.ellipse(sx, sy, 0.42 * k.cs, hex(0xff5020).o(0.25 * lit));
-            c.ellipse(sx, sy, 0.16 * k.cs, hex(0xffc060).o(0.9 * lit));
-            c.ellipse(sx, sy, 0.07 * k.cs, WHITE.o(lit));
+            let flicker = 0.9 + 0.1 * sd(time * 1700.0) * sd(time * 610.0);
+            let lit = (0.6 + 0.4 * d.mouth.max(d.charge).max(if d.phase == 1 { 1.0 } else { 0.0 })) * gone(0.0) * flicker;
+            let (sx, sy) = scr((ex, ey));
+            c.ellipse(sx, sy, 0.75 * k.cs, hex(0xff3010).o(0.1 * lit));
+            c.ellipse(sx, sy, 0.48 * k.cs, hex(0xff4a14).o(0.22 * lit));
+            c.ellipse(sx, sy, 0.34 * k.cs, hex(0xff6a20).o(0.6 * lit));
+            c.ellipse(sx, sy, 0.24 * k.cs, hex(0xffc060).o(0.95 * lit));
+            c.ellipse(sx, sy, 0.1 * k.cs, WHITE.o(lit));
         }
     }
-    //  the fire in its throat, when its mouth is open
-    if d.mouth > 0.2 && d.phase != 3 {
-        let (sx, sy) = (k.fx0 + (ox - 70.0) * k.cs / TILE_PX, k.fy0 + k.jy + (oy - 196.0 + breathe) * k.cs / TILE_PX);
-        c.ellipse(sx, sy, 0.4 * k.cs * d.mouth, hex(0xff8a3a).o(0.14 * d.mouth));
+    //  where its fire comes from: the middle of its open mouth
+    let mouth = {
+        let (a, b) = (turned(MOUTH_AT, up), turned((MOUTH_AT.0, MOUTH_AT.1 + 8.0), down));
+        ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0)
+    };
+    //  its fire: before and while it spits fireballs, a glow in its mouth swells
+    if d.charge > 0.0 {
+        let (sx, sy) = scr(mouth);
+        let f = d.charge * (0.85 + 0.15 * sd(time * 2200.0));
+        c.ellipse(sx, sy, 2.0 * k.cs * f, hex(0xff4010).o(0.16 * f));
+        c.ellipse(sx, sy, 1.0 * k.cs * f, hex(0xff8a3a).o(0.35 * f));
+        c.ellipse(sx, sy, 0.45 * k.cs * f, hex(0xffe0a0).o(0.6 * f));
+    }
+}
+
+/// Where the dragon's head is, as assets/dragon_skull.py and make_dragon.py draw it: the skull's corner from where the dragon stands, the
+/// hinge of its jaw, the top of the jaw's picture, the middle of its eye socket and of its mouth (all in the skull's own space).
+const SKULL: (f32, f32) = (-255.0, -308.0);
+const HINGE: (f32, f32) = (384.0, 240.0);
+const JAW_TOP: f32 = 196.0;
+const EYE: (f32, f32) = (306.0, 166.0);
+const MOUTH_AT: (f32, f32) = (150.0, 236.0);
+/// How far its head is held up off the ground on its claw; and the claw's picture: its top over the ground, and the elbow it turns about
+/// (in its own picture).
+const LIFT: f32 = 58.0;
+const CLAW_TOP: f32 = 96.0;
+/// (tucked under the back of its head, from the left edge of the skull's picture)
+const CLAW_X: f32 = 172.0;
+const ELBOW: (f32, f32) = (280.0, 0.0);
+
+/// The lava its fireballs leave: a splash as each comes down, then a pool that spreads, bubbles and glows, and darkens as it cools.
+fn lava(c: &mut Canvas, g: &Game, k: &K) {
+    let gy = vy(2.0);
+    let dot = k.cs / TILE_PX;
+    for (n, p) in g.pools.iter().enumerate() {
+        let x = vx(k, p.x);
+        let grow = (p.t / 0.15).min(1.0);
+        let cool = ((p.life - p.t) / 0.5).clamp(0.0, 1.0);
+        let half = p.w / 2.0 * TILE_PX * (0.4 + 0.6 * grow);
+        let at = |x: f32, y: f32| (k.fx0 + x * dot, k.fy0 + k.jy + y * dot);
+        let (sx, sy) = at(x, gy + 2.0);
+        //  its glow on the air over it, its crust, the lava, and the brightest of it in the middle
+        c.oval(sx, sy - 6.0 * dot, (half + 12.0) * dot, 16.0 * dot, hex(0xff5010).o(0.16 * cool));
+        c.oval(sx, sy, (half + 3.0) * dot, 7.0 * dot, mix(hex(0x2a0a06), hex(0x3a1008), cool));
+        c.oval(sx, sy, half * dot, 5.0 * dot, mix(hex(0x4a1a0e), hex(0xd8340e), cool));
+        c.oval(sx, sy - 0.5 * dot, half * 0.7 * dot, 3.0 * dot, mix(hex(0x5a2210), hex(0xff8a24), cool));
+        c.oval(sx - half * 0.2 * dot, sy - 1.0 * dot, half * 0.3 * dot, 1.5 * dot, hex(0xffd27a).o(0.9 * cool));
+        //  flames licking up off it, each rising and falling on its own (low as it cools)
+        let tongues = ((half * 2.0) / 9.0).max(2.0) as usize;
+        for f in 0..tongues {
+            let fx = x - half * 0.8 + half * 1.6 * (f as f32 + 0.5) / tongues as f32;
+            let lick = 0.5 + 0.5 * sd(k.time * (820.0 + 61.0 * ((f + n) % 5) as f32) + f as f32 * 97.0 + n as f32 * 31.0);
+            let tall = (10.0 + 16.0 * lick) * grow * cool;
+            let (tx, ty) = at(fx, gy - tall * 0.4);
+            c.oval(tx, ty, 5.0 * dot, tall * 0.55 * dot, hex(0xd8300c).o(0.55 * cool));
+            let (tx, ty) = at(fx, gy - tall * 0.3);
+            c.oval(tx, ty, 3.2 * dot, tall * 0.38 * dot, hex(0xff8a24).o(0.8 * cool));
+            let (tx, ty) = at(fx, gy - tall * 0.15);
+            c.oval(tx, ty, 1.8 * dot, tall * 0.2 * dot, hex(0xffd27a).o(0.9 * cool));
+        }
+        //  bubbles that swell and burst, each on its own time
+        for b in 0..4 {
+            let ph = fract(k.time * (0.9 + 0.23 * b as f32) + n as f32 * 0.37 + b as f32 * 0.29);
+            let bx = x + (((b * 37 + n * 13) % 11) as f32 / 10.0 - 0.5) * half * 1.4;
+            let (bx, by) = at(bx, gy + 1.0 - 4.0 * ph);
+            c.ellipse(bx, by, (1.0 + 2.0 * ph) * dot, hex(0xffb050).o((1.0 - ph) * 0.9 * cool));
+        }
+        //  the splash as it comes down: drops thrown up and out
+        if p.t < 0.45 {
+            let t = p.t / 0.45;
+            for d in 0..8 {
+                let a = (200.0 + 140.0 * d as f32 / 7.0).to_radians();
+                let (dx, dy) = (a.cos() * 40.0 * t, a.sin() * 34.0 * t + 60.0 * t * t);
+                let (px, py) = at(x + dx, gy + dy);
+                c.ellipse(px, py, 2.5 * dot * (1.0 - t * 0.5), hex(0xff8a24).o(1.0 - t));
+            }
+        }
     }
 }
 
@@ -660,21 +747,46 @@ fn shots(c: &mut Canvas, g: &Game, k: &K) {
     for s in &g.shots {
         let (x, y) = (vx(k, s.x), vy(s.y));
         match s.k {
+            5 => {
+                //  a fireball: where it will come down, a glow on the ground that grows as it comes; and the ball, a flickering core with
+                //  a trail of fire behind it
+                let fall = s.y - 2.0;
+                let tl = (s.vy + (s.vy * s.vy + 2.0 * SHOT_G * fall.max(0.0)).sqrt()) / SHOT_G;
+                let lx = vx(k, s.x + s.vx * tl);
+                let near = (1.0 - tl / 0.8).clamp(0.0, 1.0);
+                let pulse = 0.7 + 0.3 * sd(k.time * 1500.0);
+                let (gx, gyy) = (k.fx0 + lx * dot, k.fy0 + k.jy + gy * dot);
+                c.oval(gx, gyy, (0.4 + 0.35 * near) * k.cs, (0.12 + 0.06 * near) * k.cs, hex(0xff4010).o((0.2 + 0.35 * near) * pulse));
+                c.oval(gx, gyy, (0.2 + 0.2 * near) * k.cs, (0.06 + 0.03 * near) * k.cs, hex(0xffb050).o((0.2 + 0.4 * near) * pulse));
+                let n = (s.vx * s.vx + s.vy * s.vy).sqrt().max(0.01);
+                let (ux, uy) = (-s.vx / n, s.vy / n);
+                for i in (1..6).rev() {
+                    let t = i as f32 / 5.0;
+                    let (tx, ty) = (k.fx0 + (x + ux * 9.0 * i as f32) * dot, k.fy0 + k.jy + (y + uy * 9.0 * i as f32) * dot);
+                    c.ellipse(tx, ty, (0.32 - 0.04 * i as f32) * k.cs, hex(0xff5a14).o(0.45 * (1.0 - t)));
+                }
+                let (sx, sy) = (k.fx0 + x * dot, k.fy0 + k.jy + y * dot);
+                let f = 0.9 + 0.1 * sd(k.time * 2600.0 + s.x * 300.0);
+                c.ellipse(sx, sy, 0.6 * k.cs * f, hex(0xff3010).o(0.28));
+                c.ellipse(sx, sy, 0.38 * k.cs * f, hex(0xff6a1e));
+                c.ellipse(sx, sy, 0.24 * k.cs * f, hex(0xffb24a));
+                c.ellipse(sx - 0.05 * k.cs, sy - 0.05 * k.cs, 0.11 * k.cs, hex(0xfff0c0));
+            }
             3 => {
                 let f = if s.age < 0.05 { 0 } else if s.age < 0.1 { 1 } else { 2 };
-                put(c, k, x - 20.0, gy - 38.0, at::D_SPIKES[f], false, 1.0, [1.0; 3]);
+                put(c, k, x - 38.0, gy - 88.0, at::D_SPIKES[f], false, 1.0, [1.0; 3]);
             }
             _ => {
                 if s.k == 1 {
                     let h = ((y - gy).abs() / 200.0).min(1.0);
-                    c.oval(k.fx0 + x * dot, k.fy0 + k.jy + gy * dot, (0.35 - 0.15 * h) * k.cs, (0.1 - 0.04 * h) * k.cs, BLACK.o(0.3 - 0.15 * h));
+                    c.oval(k.fx0 + x * dot, k.fy0 + k.jy + gy * dot, (0.5 - 0.2 * h) * k.cs, (0.13 - 0.05 * h) * k.cs, BLACK.o(0.3 - 0.15 * h));
                 }
                 let (sx, sy) = (k.fx0 + x * dot, k.fy0 + k.jy + y * dot);
                 if s.k == 4 {
-                    c.ellipse(sx, sy, 0.5 * k.cs, k.goldc.o(0.35));
+                    c.ellipse(sx, sy, 0.7 * k.cs, k.goldc.o(0.35));
                 }
                 let i = ((s.turn.rem_euclid(180.0) / 22.5).round() as usize) % 8;
-                put(c, k, x - 13.0, y - 13.0, at::D_BONE[i], false, 1.0, if s.k == 4 { [1.0, 0.92, 0.55] } else { [1.0; 3] });
+                put(c, k, x - 20.0, y - 20.0, at::D_BONE[i], false, 1.0, if s.k == 4 { [1.0, 0.92, 0.55] } else { [1.0; 3] });
             }
         }
     }
@@ -693,7 +805,7 @@ fn club(c: &mut Canvas, g: &Game, k: &K) {
         let (x, y) = (vx(k, cx), vy(2.0) - 4.0);
         let pulse = 0.5 + 0.5 * sd(time * 300.0);
         c.oval(fx0 + x * dot, fy0 + jy + (y + 3.0) * dot, 0.7 * cs, 0.16 * cs, k.goldc.o(0.2 + 0.25 * pulse));
-        pic(c, x - 10.0, y + jy / dot, 90.0, false);
+        pic(c, x - 17.0, y + jy / dot, 90.0, false);
         if fract(time * 0.8) < 0.25 {
             let t = fract(time * 0.8) / 0.25;
             sprite(c, k, fx0 + (x - 4.0 + 18.0 * t) * dot, fy0 + jy + (y - 3.0) * dot, [172.0 + 16.0 * (t * 2.0).floor(), 2180.0, 16.0, 16.0], false);
@@ -717,7 +829,7 @@ fn club(c: &mut Canvas, g: &Game, k: &K) {
         let t = 1.0 - p.grab / GRAB_S;
         let e = ((t - 0.25) / 0.6).clamp(0.0, 1.0);
         let e = e * e * (3.0 - 2.0 * e);
-        let (gx, gy) = (vx(k, g.club_from) - 10.0, vy(2.0) - 4.0);
+        let (gx, gy) = (vx(k, g.club_from) - 17.0, vy(2.0) - 4.0);
         let x = gx + (hx - gx) * e;
         let y = gy + (hy - gy) * e - 14.0 * (std::f32::consts::PI * e).sin();
         pic(c, x, y + jy / dot, 90.0 + (35.0 * p.dir.signum() - 90.0) * e, false);
@@ -742,7 +854,7 @@ fn club(c: &mut Canvas, g: &Game, k: &K) {
         while b < span {
             let r = cd(b - 90.0);
             let (ux, uy) = (r * p.dir, sd(b - 90.0));
-            c.line(sx + ux * 10.0 * dot, sy + uy * 10.0 * dot, sx + ux * 24.0 * dot, sy + uy * 24.0 * dot, 3.0 * dot, WHITE.o(0.45 * fade * ((b + 60.0) / (span + 60.0).max(1.0))));
+            c.line(sx + ux * 14.0 * dot, sy + uy * 14.0 * dot, sx + ux * 40.0 * dot, sy + uy * 40.0 * dot, 4.0 * dot, WHITE.o(0.45 * fade * ((b + 60.0) / (span + 60.0).max(1.0))));
             b += 12.0;
         }
     }

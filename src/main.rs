@@ -151,6 +151,11 @@ impl Play {
                     }
                 }
                 Ev::Music => self.audio.sync(self.land(), true),
+                // (the dragon rising, and beaten: its song starts, and goes on over the card that says it is beaten)
+                Ev::Rise | Ev::Victory => {
+                    self.audio.sync(self.land(), false);
+                    self.scene.on(e);
+                }
                 Ev::Mute => self.audio.hush(self.game.muted, self.land()),
                 Ev::Save => {
                     if !self.game.demo {
@@ -168,9 +173,17 @@ impl Play {
         }
     }
 
-    /// The land whose song should be playing: the meadow's on the title.
+    /// The song that should be playing: the meadow's on the title, the dragon's from when it rises until she goes on from its bones, and
+    /// else the land's.
     fn land(&self) -> usize {
-        if self.game.state == game::TITLE { 0 } else { self.game.bio as usize }
+        let g = &self.game;
+        if g.state == game::TITLE {
+            0
+        } else if g.state == game::VICTORY || g.state == game::WON || g.dragon.as_ref().is_some_and(|d| (1..=3).contains(&d.phase)) {
+            audio::DRAGON_SONG
+        } else {
+            g.bio as usize
+        }
     }
 
     fn frame(&mut self, dt: f32, hands: &Hands) {

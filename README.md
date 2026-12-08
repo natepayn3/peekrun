@@ -3,7 +3,7 @@
 An endless side-scroller: Peek, a pixel-art cat girl, runs through six lands eating fish. One program with everything inside it (pictures, typeface, the songs).
 
 At the far end of the Barrens, the last and hardest land, the Bone Dragon rises out of the ground: a wall of ribs on the right that spits
-bones. Peek picks up a bone lying in its arena and swings it (X or a click) to hit them back into its mouth; ten hits and it falls to
+bones. Peek picks up a bone lying in its arena and swings it (X or a click) to hit them back into its mouth; twenty hits and it falls to
 bits. Then the run goes round again from the meadow, with half as many critters again and no stars, and beating the dragon a second time
 wins it. A clock over the view says how long the run has taken, and the fastest win is kept.
 

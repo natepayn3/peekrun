@@ -152,8 +152,6 @@ pub struct Scene {
     pub t_crumble: f32,
     pub t_rise: f32,
     pub t_win: f32,
-    /// Its health as the bar shows it a moment after (the part just lost shows white, and drains).
-    hpl: Spring,
     pub em: Vec<Emitter>,
     // the pointer
     pub hot: Option<Zone>,
@@ -182,7 +180,7 @@ impl Scene {
             bg: Spring::new(0.0, 140.0, 11.0), sk: Spring::quick(0.0), hlp: Spring::new(0.0, 200.0, 10.0), bng: Spring::new(0.0, 260.0, 9.0),
             chp: Spring::over(0.0, 0.26), sb: Spring::over(1.0, 0.52), bm: Spring::over(1.0, 0.7), easyk: Spring::lively(0.0), xh: Spring::quick(0.0),
             pill: Spring::calm(0.0), t_got: -1.0, t_gold: -1.0, t_power: -1.0, t_boom: -1.0, t_crack: -1.0, t_dhit: -1.0, t_slam: -1.0, t_crumble: -1.0, t_rise: -1.0, t_win: -1.0,
-            hpl: Spring::over(1.0, 0.6), em: (0..24).map(|i| Emitter::new(i * 7 + 3)).collect(),
+            em: (0..24).map(|i| Emitter::new(i * 7 + 3)).collect(),
             hot: None, pressed: None, song: String::new(), song_t: 9.0, bare: false, touch: false, held: [false; 4], knob: 0.0, fps: None,
         }
     }
@@ -269,8 +267,6 @@ impl Scene {
         self.easyk.target = b01(g.easy);
         self.xh.target = b01(self.hot == Some(Zone::Close));
         self.pill.target = b01(self.hot == Some(Zone::Go));
-        self.hpl.target = g.dragon.as_ref().map_or(1.0, |d| d.hp.max(0) as f32 / DRAGON_HP as f32);
-        self.hpl.step(dt);
         for s in [&mut self.shk, &mut self.lsq, &mut self.joy, &mut self.fpop, &mut self.hpop, &mut self.dim, &mut self.ovk, &mut self.nt, &mut self.bg, &mut self.sk, &mut self.hlp, &mut self.bng, &mut self.chp, &mut self.sb, &mut self.bm, &mut self.easyk, &mut self.xh, &mut self.pill] {
             s.step(dt);
         }
@@ -517,8 +513,11 @@ impl Scene {
         if g.p.club {
             let row = hbk + b01(shark);
             let y = fy0 + (1.31 + 0.46 * row) * cs;
-            //  (the bone that is swung, turned to lie across: its grip is the middle of its picture)
-            pic(c, fx0 + 0.62 * cs - 9.0 * dot, y + 3.0 * dot, crate::atlas::D_CLUB[4]);
+            //  (the club that is swung, turned to lie across, at half its size: its grip is the middle of its picture, its head 53 to the right)
+            let r = crate::atlas::D_CLUB[4];
+            let (w, h) = (r[2] * 0.5 * dot, r[3] * 0.5 * dot);
+            let gx = fx0 + 0.62 * cs - 8.0 * dot;
+            c.image(gx - w / 2.0, y + jy - h / 2.0, w, h, [r[0] / crate::atlas::SHEET_W, r[1] / crate::atlas::SHEET_H, (r[0] + r[2]) / crate::atlas::SHEET_W, (r[1] + r[3]) / crate::atlas::SHEET_H], 1.0);
             c.text(if touch { "tap  swing" } else { "X or click  swing" }, fx0 + 1.25 * cs, y, TextOpts { outline: Some((2.5 * u, dark)), ..t(12.0 * u, 800, 0.0, WHITE) });
         }
         //  the dragon's life, a red bar across the top, with its name under it (the part just lost shows pale, and drains); else how far
@@ -526,18 +525,20 @@ impl Scene {
             Some(d) => {
                 let rise = if d.phase == 1 { (d.t / 2.2).min(1.0) } else { 1.0 };
                 let have = d.hp.max(0) as f32 / DRAGON_HP as f32;
-                let lag = self.hpl.x.clamp(0.0, 1.0).max(have);
+                //  (hit: the whole bar flashes white, twice, quickly)
+                let since = time - self.t_dhit;
+                let flash = if since < 0.3 { if since < 0.08 || (0.15..0.23).contains(&since) { 1.0 } else { 0.0 } } else { 0.0 };
                 let (bw, bh) = (((8.4 * cs) / dot).round() * dot, ((0.3 * cs) / dot).round() * dot);
                 let jolt = if time - self.t_dhit < 0.35 { (sd(time * 4000.0) * 2.0).round() * dot } else { 0.0 };
                 let (bx, by) = (((fx0 + fw / 2.0 - bw / 2.0) / dot).round() * dot + jolt, fy0 + 0.46 * cs);
                 c.rect(bx - 2.0 * dot, by - 2.0 * dot, bw + 4.0 * dot, bh + 4.0 * dot, 0.0, dark.o(0.85));
                 c.rect(bx, by, bw * rise, bh, 0.0, hex(0x3a0a12));
-                c.rect(bx, by, bw * lag * rise, bh, 0.0, hex(0xffe0d8));
-                c.rect(bx, by, bw * have * rise, bh, 0.0, hex(0xd8203a));
-                c.rect(bx, by, bw * have * rise, 2.0 * dot, 0.0, hex(0xff7080));
-                c.rect(bx, by + bh - 2.0 * dot, bw * have * rise, 2.0 * dot, 0.0, hex(0x9a1028));
-                for i in 1..DRAGON_HP {
-                    c.rect(bx + (bw * i as f32 / DRAGON_HP as f32 / dot).round() * dot, by, dot, bh, 0.0, dark.o(0.55));
+                let w = ((bw * have * rise) / dot).round() * dot;
+                c.rect(bx, by, w, bh, 0.0, hex(0xd8203a));
+                c.rect(bx, by, w, 2.0 * dot, 0.0, hex(0xff7080));
+                c.rect(bx, by + bh - 2.0 * dot, w, 2.0 * dot, 0.0, hex(0x9a1028));
+                if flash > 0.0 {
+                    c.rect(bx, by, w, bh, 0.0, WHITE.o(flash));
                 }
                 c.text("THE BONE DRAGON", fx0 + fw / 2.0 + jolt, by + bh + 0.3 * cs, TextOpts { outline: Some((2.5 * u, dark)), ..t(12.0 * u, 800, 0.5, hex(0xffd0c8)) });
             }

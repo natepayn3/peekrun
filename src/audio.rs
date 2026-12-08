@@ -1,4 +1,5 @@
-//! What is heard: tones made on the spot, and her music: a song for each land, which comes inside the program.
+//! What is heard: tones made on the spot, and her music: a song for each land, and one for the fight with the Bone Dragon, which come
+//! inside the program.
 //!
 //! What plays: the meadow's song as soon as the game is opened, and then coming into a land starts its song, once: if it ends before the land
 //! does, there is silence until the next land. A pause, the end of a run and a new run in the same land leave what is playing alone (a new run
@@ -13,16 +14,19 @@ use std::io::Cursor;
 use std::time::Duration;
 
 const RATE: u32 = 44100;
-const NAMES: [&str; 6] = ["Meadow", "Ice", "Desert", "Lava Cave", "Neon City", "The Barrens"];
+/// The lands' songs, and the last the dragon's (`DRAGON_SONG`).
+const NAMES: [&str; 7] = ["Meadow", "Ice", "Desert", "Lava Cave", "Neon City", "The Barrens", "Temporal Flow"];
+pub const DRAGON_SONG: usize = 6;
 /// The songs come inside the program; in a browser they are beside the page, and each is fetched when it is first wanted.
 #[cfg(not(target_arch = "wasm32"))]
-static SONGS: [&[u8]; 6] = [
+static SONGS: [&[u8]; 7] = [
     include_bytes!("../assets/songs/Meadow.ogg"),
     include_bytes!("../assets/songs/Ice.ogg"),
     include_bytes!("../assets/songs/Desert.ogg"),
     include_bytes!("../assets/songs/Lava Cave.ogg"),
     include_bytes!("../assets/songs/Neon City.ogg"),
     include_bytes!("../assets/songs/The Barrens.ogg"),
+    include_bytes!("../assets/songs/Temporal Flow.ogg"),
 ];
 
 /// In a browser, what the sound plays through: everything is mixed here, and a frame's worth of it is posted every frame (`pump`) to the
@@ -159,8 +163,8 @@ mod fetched {
     use wasm_bindgen::JsCast;
 
     thread_local! {
-        static GOT: RefCell<[Option<Arc<[u8]>>; 6]> = const { RefCell::new([None, None, None, None, None, None]) };
-        static ASKED: RefCell<[bool; 6]> = const { RefCell::new([false; 6]) };
+        static GOT: RefCell<[Option<Arc<[u8]>>; 7]> = const { RefCell::new([None, None, None, None, None, None, None]) };
+        static ASKED: RefCell<[bool; 7]> = const { RefCell::new([false; 7]) };
     }
 
     async fn fetch(url: String) -> Option<Vec<u8>> {
@@ -305,6 +309,14 @@ fn tones(s: Snd) -> Vec<Tone> {
             Tone { wave: noise, freq: 500.0, to: 40.0, ms: 480.0, volume: 1.0, release: 380.0, ..T },
             Tone { wave: Some(Wave::Sine), freq: 95.0, to: 38.0, ms: 420.0, volume: 1.0, release: 300.0, ..T },
         ],
+        Snd::Fire => vec![
+            Tone { wave: noise, freq: 1400.0, to: 300.0, ms: 420.0, volume: 0.75, release: 250.0, ..T },
+            Tone { wave: Some(Wave::Saw), freq: 110.0, to: 60.0, ms: 380.0, volume: 0.35, release: 200.0, ..T },
+        ],
+        Snd::Sizzle => vec![
+            Tone { wave: noise, freq: 3200.0, to: 1500.0, ms: 650.0, volume: 0.45, release: 450.0, ..T },
+            Tone { wave: Some(Wave::Sine), freq: 140.0, to: 70.0, ms: 220.0, volume: 0.6, release: 160.0, ..T },
+        ],
         Snd::Crumble => {
             let mut v = vec![Tone { wave: noise, freq: 1200.0, to: 80.0, ms: 1800.0, volume: 0.9, release: 900.0, ..T }];
             v.extend([196.0, 165.0, 131.0, 98.0, 65.0].iter().enumerate().map(|(i, hz)| Tone { wave: Some(Wave::Saw), freq: *hz, to: hz * 0.8, ms: 260.0, delay: i as f32 * 220.0, volume: 0.6, release: 200.0, ..T }));
@@ -411,7 +423,7 @@ impl Audio {
         if self.muted || self.out.is_none() {
             return;
         }
-        let land = land.min(5);
+        let land = land.min(DRAGON_SONG);
         if Some(land) == self.cur && (self.playing() || !again) {
             self.next = None;
             return;
@@ -480,5 +492,19 @@ impl Audio {
                 s.set_volume(self.volume * self.fade * self.fade);
             }
         }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_song_plays() {
+        for (i, data) in SONGS.iter().enumerate() {
+            let song = rodio::Decoder::new_vorbis(Cursor::new(*data)).unwrap_or_else(|e| panic!("{}: {e}", NAMES[i]));
+            assert!(song.total_duration().map_or(true, |d| d.as_secs() > 30), "{} is too short", NAMES[i]);
+        }
+        assert_eq!(NAMES[DRAGON_SONG], "Temporal Flow");
     }
 }

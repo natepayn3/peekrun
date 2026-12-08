@@ -12,7 +12,7 @@
 //! is the hardest of them (more pits, shorter ground to land on, more critters and quicker ones). At the far end of the Barrens the Bone
 //! Dragon waits: one of the wasteland's giants, got up again, a wall of ribs on the right of the view that spits bones at her. A bone lies on
 //! the ground where the fight starts: Peek picks it up, and X (or a click) swings it. A bone she hits flies back into the dragon's mouth, and
-//! each one takes a tenth of its life. Beaten once, the run goes round again from the meadow with half as many critters again and no stars;
+//! each one takes a twentieth of its life. Beaten once, the run goes round again from the meadow with half as many critters again and no stars;
 //! beaten a second time, the run is won, and the time it took is what is kept. A clock over the view says how long she has been playing.
 //!
 //! Everything is in tiles: x to the right, y up from the foot of the view, which is 18 wide and 10 high. Peek is said by the middle of her feet.
@@ -32,12 +32,27 @@ const START: f32 = 4.0; // where she stands at first
 /// The dragon's arena: flat ground this long, and where in it the dragon stands (the view stops with the arena's start at its left edge).
 const ARENA: i32 = 26;
 const DRAGON_AT: f32 = 13.0;
-pub const DRAGON_HP: i32 = 10;
-/// Where its bones come out, from where it stands on the ground (its mouth), and how close to it she can go (its claw is there).
-const MOUTH: (f32, f32) = (-2.25, 5.45);
-const WALL: f32 = 2.3;
-/// How a bone it spits falls: slowly, so it can be hit.
-const SHOT_G: f32 = 7.0;
+/// Typed on the title or while she plays: a run that starts just before the dragon (none of q, m, r, p: those keys do things of their own).
+const PASSWORD: &str = "bones";
+pub const DRAGON_HP: i32 = 20;
+/// Where its bones come out, from where it stands on the ground (the middle of its open mouth), and how close to it she can go (the tip of
+/// its snout and jaw, on the ground, are there).
+const MOUTH: (f32, f32) = (-2.6, 4.28);
+pub const WALL: f32 = 6.6;
+/// How a bone it spits falls: fast, so it is not easy to hit back.
+pub const SHOT_G: f32 = 16.0;
+/// Its spikes: how fast a wave of them runs along the ground, how far apart (seconds) the waves of a slam are, and how high and wide they
+/// hurt (a full jump clears them; a short one does not).
+const SPIKE_V: f32 = 6.5;
+const SPIKE_GAP: f32 = 0.75;
+const SPIKE_H: f32 = 1.6;
+const SPIKE_W: f32 = 0.45;
+/// Its fireballs: when (seconds into the attack) the first comes, how far apart they come, and how wide a pool of lava each leaves.
+const FIRE_AT: f32 = 0.6;
+const FIRE_GAP: f32 = 0.22;
+const POOL_W: f32 = 1.2;
+/// The least clear ground left between two pools (enough to stand in).
+const POOL_GAP: f32 = 1.5;
 /// How long a swing of the bone takes, and the part of it that hits.
 pub const SWING_S: f32 = 0.34;
 const SWING_HIT: f32 = 0.22;
@@ -119,6 +134,8 @@ pub enum Snd {
     Crack,
     DragonHurt,
     Slam,
+    Fire,
+    Sizzle,
     Crumble,
     Fanfare,
     Grab,
@@ -180,18 +197,28 @@ pub struct Foe {
 }
 
 /// What the dragon throws: k 1 a bone in the air, 2 a bone rolling along the ground, 3 spikes of bone running along the ground (its slam:
-/// not to be hit back, only jumped), 4 a bone she hit, flying back into its mouth.
+/// not to be hit back, only jumped), 4 a bone she hit, flying back into its mouth, 5 a fireball (not to be hit back; where it comes down
+/// it leaves a pool of lava).
 #[derive(Clone, Debug)]
 pub struct Shot {
     pub k: u8,
     pub x: f32,
     pub y: f32,
-    vx: f32,
-    vy: f32,
+    pub vx: f32,
+    pub vy: f32,
     /// How far round it has turned (degrees), and how long it has been out.
     pub turn: f32,
     spin: f32,
     pub age: f32,
+}
+
+/// A pool of lava where one of its fireballs came down: `w` wide about `x`, `t` seconds old, gone at `life`. It burns her feet.
+#[derive(Clone, Debug)]
+pub struct Pool {
+    pub x: f32,
+    pub w: f32,
+    pub t: f32,
+    pub life: f32,
 }
 
 /// The dragon's arena: from tile x to x2, flat, at height 2. `club`: where the bone lies, until she picks it up. `done`: the dragon is beaten.
@@ -217,7 +244,10 @@ pub struct Dragon {
     pub claw: f32,
     /// Seconds since it was last hit.
     pub hurt: f32,
-    /// What it is doing: 0 nothing (waiting `cool`), 1 spitting `n` bones, 2 raising its claw to slam the ground; and for how long.
+    /// The glow in its throat before and while it spits fire (0 to 1).
+    pub charge: f32,
+    /// What it is doing: 0 nothing (waiting `cool`), 1 spitting `n` bones, 2 raising its claw to slam the ground (`n` times), 3 breathing
+    /// fireballs (`n` of them); and for how long.
     act: u8,
     act_t: f32,
     n: u8,
@@ -360,6 +390,10 @@ pub struct Game {
     pad_x: bool,
     pad_start: bool,
     typed: String,
+    /// The run was started with the password (straight to the dragon): its score and time are not kept as bests.
+    cheat: bool,
+    /// The password was typed: the next run, and runs started over from it, start at the dragon.
+    warp: bool,
     pub nite: f32,
     /// The desert's wind, 0 to 1: now and then it blows against her for a couple of seconds, full of sand, and she is slower into it.
     pub wind: f32,
@@ -381,6 +415,8 @@ pub struct Game {
     pub arena: Option<Arena>,
     pub dragon: Option<Dragon>,
     pub shots: Vec<Shot>,
+    /// Lava where its fireballs came down.
+    pub pools: Vec<Pool>,
     /// Points that are not how far she got, fish or critters: a hit on the dragon, and beating it.
     bonus: i32,
     /// Where the last bone was hit back, or broke; and where the bone she picked up lay.
@@ -431,9 +467,9 @@ impl Game {
             state: TITLE, cols: HashMap::new(), ground: vec![], plats: vec![], fish: vec![], foes: vec![], items: vec![], haz: vec![], next_item: 0.0,
             clock: 0.0, zone: 750.0, skip: 0, land0: 0, bio: 0, regen: 0.0, gen_x: 0, gen_h: 2, last_pit: true, uid: 0, cam: 0.0, p: Peek::default(),
             hearts: 3, max_hearts: 3, fish_n: 0, stomps: 0, far: START, best: 0, streak: 0, streak_t: 0.0, pop: String::new(), pop_t: 9.0, muted: false,
-            demo: false, still: false, easy: false, pad_a: false, pad_x: false, pad_start: false, typed: String::new(), nite: 0.0, wind: 0.0, gust: 0.0, gust_in: 3.0, newbest: false,
+            demo: false, still: false, easy: false, pad_a: false, pad_x: false, pad_start: false, typed: String::new(), cheat: false, warp: false, nite: 0.0, wind: 0.0, gust: 0.0, gust_in: 3.0, newbest: false,
             final_text: String::new(), bid: 0, gx: 0.0, gy: 0.0, sx: 0.0, sy: 0.0, events: vec![], rng: Rng::new(seed),
-            lap: 1, org: START, arena: None, dragon: None, shots: vec![], bonus: 0, hx: 0.0, hy: 0.0, club_from: 0.0, best_time: 0.0, newbest_time: false, card_t: 0.0,
+            lap: 1, org: START, arena: None, dragon: None, shots: vec![], pools: vec![], bonus: 0, hx: 0.0, hy: 0.0, club_from: 0.0, best_time: 0.0, newbest_time: false, card_t: 0.0,
         };
         g.new_world(None);
         g
@@ -584,7 +620,7 @@ impl Game {
         self.arena = Some(Arena { x, x2: x + ARENA, club: Some(x as f32 + 4.5), done: false });
         self.add_ground(ARENA, 2);
         self.last_pit = false;
-        self.dragon = Some(Dragon { x: x as f32 + DRAGON_AT, hp: DRAGON_HP, phase: 0, t: 0.0, mouth: 0.0, claw: 0.0, hurt: 9.0, act: 0, act_t: 0.0, n: 0, fired: 0, cool: 1.4, last: 0 });
+        self.dragon = Some(Dragon { x: x as f32 + DRAGON_AT, hp: DRAGON_HP, phase: 0, t: 0.0, mouth: 0.0, claw: 0.0, hurt: 9.0, charge: 0.0, act: 0, act_t: 0.0, n: 0, fired: 0, cool: 1.4, last: 0 });
     }
     fn hazard(&mut self, k: u8, x: f32, y: f32, w: f32) {
         let id = self.next_id();
@@ -869,6 +905,7 @@ impl Game {
         self.items.clear();
         self.haz.clear();
         self.shots.clear();
+        self.pools.clear();
         self.regen = 0.0;
         if from.is_none() {
             self.clock = 0.0;
@@ -945,9 +982,9 @@ impl Game {
     fn game_over(&mut self) {
         self.state = OVER;
         let s = self.score();
-        self.newbest = s > self.best && s > 0;
+        self.newbest = s > self.best && s > 0 && !self.cheat;
         self.final_text = format!("{} points · {} fish · {} m", commas(s), self.fish_n, self.dist());
-        if s > self.best && !self.demo {
+        if s > self.best && !self.demo && !self.cheat {
             self.best = s;
             self.emit(Ev::Save);
         }
@@ -962,6 +999,7 @@ impl Game {
         }
         self.p.club = false;
         self.shots.clear();
+        self.pools.clear();
         self.emit(Ev::Victory);
         self.snd(Snd::Fanfare);
         if self.lap == 1 {
@@ -974,10 +1012,10 @@ impl Game {
         }
         self.state = WON;
         let s = self.score();
-        self.newbest = s > self.best && s > 0;
-        self.newbest_time = self.best_time <= 0.0 || self.clock < self.best_time;
+        self.newbest = s > self.best && s > 0 && !self.cheat;
+        self.newbest_time = (self.best_time <= 0.0 || self.clock < self.best_time) && !self.cheat;
         self.final_text = format!("{} points · {} fish · {} m", commas(s), self.fish_n, self.dist());
-        if !self.demo {
+        if !self.demo && !self.cheat {
             if self.newbest {
                 self.best = s;
             }
@@ -1067,6 +1105,11 @@ impl Game {
     }
 
     pub fn new_game(&mut self) {
+        // (the password's runs start just before the dragon; any other starts in the meadow)
+        if !self.demo {
+            self.land0 = if self.warp { 7 } else { 0 };
+            self.cheat = self.warp;
+        }
         self.new_world(None);
         self.state = PLAY;
         self.bio = self.biome(self.p.x);
@@ -1122,6 +1165,20 @@ impl Game {
             }
             _ => {}
         }
+        // the password, typed on the title, the card at the end of a run or while she plays: a run that starts just before the dragon (and so do runs started over
+        // from it, until the game is closed). Its letters are none of q, m, r or p, which do something of their own above
+        self.typed.push_str(k);
+        let n = self.typed.chars().count();
+        if n > 16 {
+            self.typed = self.typed.chars().skip(n - 16).collect();
+        }
+        if self.typed.ends_with(PASSWORD) && (matches!(self.state, TITLE | OVER | WON) || (self.state == PLAY && self.fighting().is_none())) && !self.demo {
+            self.typed.clear();
+            self.warp = true;
+            self.new_game();
+            self.shout("TO THE DRAGON!");
+            return;
+        }
         if self.state != PLAY {
             // (not on the cards that come up while she plays: a jump held as it comes would wave it away unread)
             if k == "space" && (self.state == TITLE || self.state == PAUSED) {
@@ -1130,12 +1187,7 @@ impl Game {
             return;
         }
         // typed while playing, n y a: on to the next land. The ground already made stays as it is; what comes after is the new land's
-        self.typed.push_str(k);
-        let n = self.typed.chars().count();
-        if n > 3 {
-            self.typed = self.typed.chars().skip(n - 3).collect();
-        }
-        if self.typed == "nya" && self.fighting().is_none() {
+        if self.typed.ends_with("nya") && self.fighting().is_none() {
             self.typed.clear();
             let was = self.biome(self.p.x);
             if was == 5 {
@@ -1171,7 +1223,7 @@ impl Game {
         if self.demo && self.dragon.as_ref().is_some_and(|d| d.phase >= 1 && d.phase <= 3) {
             let (px, py) = (self.p.x, self.p.y);
             let ax = self.arena.as_ref().map_or(px, |a| a.x as f32);
-            let want = self.arena.as_ref().and_then(|a| a.club).unwrap_or(ax + 6.5);
+            let want = self.arena.as_ref().and_then(|a| a.club).unwrap_or(ax + 4.2);
             let mut dir = if px < want - 0.3 { 1.0 } else if px > want + 0.3 { -1.0 } else { 0.0 };
             let mut swing = false;
             for s in &self.shots {
@@ -1179,7 +1231,7 @@ impl Game {
                 if (s.k == 1 || s.k == 2) && dx > -0.2 && dx < 1.5 && s.y < py + 2.6 {
                     swing = true;
                 }
-                if s.k == 3 && dx > 0.0 && dx < 1.7 && self.p.on {
+                if s.k == 3 && dx > -0.4 && dx < 1.7 && self.p.on {
                     self.p.buf = 0.1;
                 }
             }
@@ -1187,6 +1239,28 @@ impl Game {
                 self.p.dir = 1.0;
                 dir = 0.0;
                 self.swing();
+            }
+            // (and off lava, and away from where a fireball will come down: to the nearest clear ground)
+            let hot: Vec<(f32, f32)> = self.pools.iter().map(|p| (p.x, p.w / 2.0 + HW + 0.1)).chain(self.shots.iter().filter(|s| s.k == 5).map(|s| (land_x(s), POOL_W / 2.0 + HW + 0.15))).collect();
+            if !hot.is_empty() {
+                let wall = self.dragon.as_ref().map_or(px + 9.0, |d| d.x - WALL);
+                let clear = |x: f32| hot.iter().all(|(c, r)| (x - c).abs() > *r);
+                let from = if clear(want) { want } else { px };
+                let safe = (0..80).map(|i| ax + 0.4 + i as f32 * 0.1).filter(|x| *x < wall - 0.4 && clear(*x)).min_by(|a, b| (a - from).abs().total_cmp(&(b - from).abs()));
+                if let Some(x) = safe.filter(|_| !clear(px) || !clear(want)) {
+                    dir = if px < x - 0.15 { 1.0 } else if px > x + 0.15 { -1.0 } else { 0.0 };
+                }
+            }
+            // (not against its chin while it slams, where the spikes come up; and still while they come at her, so her jump is timed
+            // right; unless she is standing in lava)
+            let on_lava = self.pools.iter().any(|p| (p.x - px).abs() < p.w / 2.0 + HW);
+            if let Some(d) = self.dragon.as_ref().filter(|d| d.act == 2) {
+                if px > d.x - WALL - 1.3 {
+                    dir = -1.0;
+                }
+            }
+            if !on_lava && self.shots.iter().any(|s| s.k == 3 && s.x - px > -0.4 && s.x - px < 2.6) {
+                dir = 0.0;
             }
             return (dir, true);
         }
@@ -1369,7 +1443,7 @@ impl Game {
             nx = cam + 0.45;
             nvx = nvx.max(0.0);
         }
-        // (the dragon is a wall: its claw on the ground, its ribs behind)
+        // (the dragon is a wall: its great head, resting on the ground)
         if let Some(d) = self.dragon.as_ref().filter(|d| d.phase < 4 && self.fighting().is_some()) {
             if nx > d.x - WALL - hw {
                 nx = d.x - WALL - hw;
@@ -1532,13 +1606,15 @@ impl Game {
         let (vx, vy) = if lob {
             // to where she is, give or take: slow enough to see coming, and to be hit
             let tx = (self.p.x + (self.rng.f() - 0.5) * 1.8).clamp(ax + 1.0, wall);
-            let tt = [1.75, 1.55, 1.4][(ph - 1).clamp(0, 2) as usize] * quick;
+            let tt = [1.05, 0.95, 0.85][(ph - 1).clamp(0, 2) as usize] * quick;
             let ty = 2.9;
             ((tx - sx) / tt, (ty - sy + 0.5 * SHOT_G * tt * tt) / tt)
         } else {
-            (-2.6 - 0.4 * ph as f32, 1.5)
+            (-4.2 - 0.6 * ph as f32, 1.0)
         };
-        let spin = if lob { -260.0 - 200.0 * self.rng.f() } else { -400.0 };
+        // (a rolled one is dropped from the front of its jaw, in front of its claw)
+        let (sx, sy) = if lob { (sx, sy) } else { (wall - 0.1, 4.3) };
+        let spin = if lob { -520.0 - 300.0 * self.rng.f() } else { -700.0 };
         self.shots.push(Shot { k: 1, x: sx, y: sy, vx, vy, turn: self.rng.f() * 180.0, spin, age: 0.0 });
         self.snd(Snd::Spit);
     }
@@ -1570,28 +1646,39 @@ impl Game {
                 if d.t >= 2.6 {
                     d.phase = 2;
                     d.t = 0.0;
-                    d.cool = 0.8;
+                    d.cool = 0.5;
                     d.mouth = 0.0;
                 }
             }
             2 => {
-                let ph = if d.hp > 6 { 1 } else if d.hp > 3 { 2 } else { 3 };
+                let ph = if d.hp > 13 { 1 } else if d.hp > 6 { 2 } else { 3 };
                 let quick = if self.lap > 1 { 0.85 } else { 1.0 };
                 if d.act == 0 {
                     d.mouth = (d.mouth - dt * 4.0).max(0.0);
                     d.claw = (d.claw - dt * 4.0).max(0.0);
                     d.cool -= dt;
                     if d.cool <= 0.0 {
-                        let r = self.rng.f();
-                        // (a slam, from when it is hurt, never two together; else bones: more of them at a time the more it is hurt)
-                        if ph >= 2 && d.last != 2 && r < 0.32 {
+                        // (what next: never the same thing twice together, so each comes round often. A slam the likeliest; bones;
+                        // fire, its fireballs coming down about the arena, one at her, each leaving a pool of lava a while)
+                        let w = [0.45, 0.3, 0.25];
+                        let w = [w[0] * (d.last != 2) as u8 as f32, w[1] * (d.last != 1) as u8 as f32, w[2] * (d.last != 3) as u8 as f32];
+                        let r = self.rng.f() * (w[0] + w[1] + w[2]);
+                        if r < w[0] {
                             d.act = 2;
+                            // (one wave of spikes or two, two more often the more it is hurt)
+                            d.n = 1 + (self.rng.f() < [0.4, 0.55, 0.7][(ph - 1) as usize]) as u8;
+                        } else if r >= w[0] + w[1] {
+                            d.act = 3;
+                            d.n = [2, 3, 3][(ph - 1) as usize];
+                            d.fired = 0;
+                            self.snd(Snd::Roar);
                         } else {
                             d.act = 1;
+                            let w = self.rng.f();
                             d.n = match ph {
-                                1 => 1 + (r < 0.25) as u8,
-                                2 => 1 + (r < 0.7) as u8,
-                                _ => 2 + (r < 0.6) as u8,
+                                1 => 2 + (w < 0.4) as u8,
+                                2 => 2 + (w < 0.6) as u8,
+                                _ => 3 + (w < 0.5) as u8,
                             };
                             d.fired = 0;
                         }
@@ -1602,9 +1689,9 @@ impl Game {
                     let t = d.act_t;
                     if d.act == 1 {
                         // its mouth opens, the bones come one after another, and it shuts
-                        let last = 0.5 + (d.n as f32 - 1.0) * 0.45;
+                        let last = 0.4 + (d.n as f32 - 1.0) * 0.28;
                         d.mouth = (t / 0.45).min(1.0) * ((last + 0.35 - t) / 0.3).clamp(0.0, 1.0);
-                        if d.fired < d.n && t >= 0.5 + d.fired as f32 * 0.45 {
+                        if d.fired < d.n && t >= 0.4 + d.fired as f32 * 0.28 {
                             // (one thrown high, one rolled, by turns; when it is nearly beaten, mostly thrown)
                             let lob = if ph == 3 { d.fired != 1 } else if d.fired == 0 { self.rng.f() < 0.6 } else { d.fired % 2 == 1 };
                             d.fired += 1;
@@ -1613,20 +1700,44 @@ impl Game {
                         if t >= last + 0.4 {
                             d.act = 0;
                             d.last = 1;
-                            d.cool = ([1.6, 1.3, 1.0][(ph - 1) as usize] + 0.6 * self.rng.f()) * quick;
+                            d.cool = ([0.5, 0.4, 0.3][(ph - 1) as usize] + 0.2 * self.rng.f()) * quick;
+                        }
+                    } else if d.act == 3 {
+                        // fireballs: its mouth opens and its throat glows; then they come one after another, and it shuts
+                        let end = FIRE_AT + (d.n as f32 - 1.0) * FIRE_GAP + 0.5;
+                        d.mouth = (t / 0.4).min(1.0) * ((end - t) / 0.3).clamp(0.0, 1.0);
+                        d.charge = (t / FIRE_AT).min(1.0) * ((end - 0.2 - t) / 0.3).clamp(0.0, 1.0);
+                        if d.fired < d.n && t >= FIRE_AT + d.fired as f32 * FIRE_GAP {
+                            let first = d.fired == 0;
+                            d.fired += 1;
+                            self.fireball(Self::mouth(&d), d.x - WALL, first, ph);
+                        }
+                        if t >= end {
+                            d.act = 0;
+                            d.last = 3;
+                            d.charge = 0.0;
+                            d.cool = ([0.6, 0.5, 0.4][(ph - 1) as usize] + 0.2 * self.rng.f()) * quick;
                         }
                     } else {
-                        // its claw goes up, and comes down hard: spikes of bone run along the ground at her
-                        d.claw = if t < 0.7 { t / 0.7 } else { (1.0 - (t - 0.7) / 0.08).max(0.0) };
-                        if t >= 0.78 && t - dt < 0.78 {
-                            self.shots.push(Shot { k: 3, x: d.x - WALL - 0.3, y: 2.0, vx: -5.0 / quick, vy: 0.0, turn: 0.0, spin: 0.0, age: 0.0 });
-                            self.emit(Ev::Slam);
-                            self.snd(Snd::Slam);
+                        // its claw goes up, and comes down hard: spikes of bone run along the ground at her (a double: up again
+                        // and down again, a second wave far enough behind the first to land between them)
+                        //  (wave i comes down at 0.78 + i × SPIKE_GAP: its claw goes up over the half second before, and down hard)
+                        let i = (((t - 0.78) / SPIKE_GAP).ceil().max(0.0) as u8).min(d.n - 1);
+                        let at = 0.78 + i as f32 * SPIKE_GAP;
+                        let up = if i == 0 { 0.7 } else { 0.45 };
+                        d.claw = if t < at - 0.08 { ((t - (at - 0.08 - up)) / up).clamp(0.0, 1.0) } else { ((at - t) / 0.08).clamp(0.0, 1.0) };
+                        for w in 0..d.n {
+                            let at = 0.78 + w as f32 * SPIKE_GAP;
+                            if t >= at && t - dt < at {
+                                self.shots.push(Shot { k: 3, x: d.x - WALL - 0.3, y: 2.0, vx: -SPIKE_V / quick, vy: 0.0, turn: 0.0, spin: 0.0, age: 0.0 });
+                                self.emit(Ev::Slam);
+                                self.snd(Snd::Slam);
+                            }
                         }
-                        if t >= 1.25 {
+                        if t >= 0.78 + (d.n - 1) as f32 * SPIKE_GAP + 0.47 {
                             d.act = 0;
                             d.last = 2;
-                            d.cool = ([1.4, 1.1, 0.8][(ph - 1) as usize] + 0.5 * self.rng.f()) * quick;
+                            d.cool = ([0.45, 0.35, 0.3][(ph - 1) as usize] + 0.2 * self.rng.f()) * quick;
                         }
                     }
                 }
@@ -1635,6 +1746,7 @@ impl Game {
             3 => {
                 d.mouth = (1.0 - d.t * 2.0).max(0.0);
                 d.claw = 0.0;
+                d.charge = 0.0;
                 if d.t >= 1.5 && d.t - dt < 1.5 {
                     self.emit(Ev::Crumble);
                     self.snd(Snd::Crumble);
@@ -1651,7 +1763,49 @@ impl Game {
         self.dragon = Some(d);
     }
 
-    /// A bone hit back has reached its mouth: a tenth of its life.
+    /// A fireball out of its mouth, to come down on the arena: the first at her, the rest where there is no lava yet and not on each other
+    /// (so there is always somewhere to stand).
+    fn fireball(&mut self, (sx, sy): (f32, f32), wall: f32, first: bool, ph: i32) {
+        let ax = self.arena.as_ref().map_or(self.cam, |a| a.x as f32);
+        let (lo, hi) = (ax + 0.8, wall - 0.5);
+        let free = |x: f32, g: &Game| g.pools.iter().all(|p| (p.x - x).abs() > POOL_W + POOL_GAP) && g.shots.iter().filter(|s| s.k == 5).all(|s| (land_x(s) - x).abs() > POOL_W + POOL_GAP);
+        let mut tx = if first { (self.p.x + (self.rng.f() - 0.5) * 0.6).clamp(lo, hi) } else { lo + (hi - lo) * self.rng.f() };
+        if !first || !free(tx, self) {
+            for _ in 0..16 {
+                if free(tx, self) {
+                    break;
+                }
+                tx = lo + (hi - lo) * self.rng.f();
+            }
+            if !free(tx, self) {
+                return;
+            }
+        }
+        // (where it lands: worked out from where it is going, as the shot falls; what it lands as is said by `fireball_lands`)
+        //  (lobbed high, to rain down on the arena from above: never flat across at her, which would leave no time to see it coming)
+        let apex = sy + [3.2, 2.9, 2.6][(ph - 1).clamp(0, 2) as usize] - if self.lap > 1 { 0.3 } else { 0.0 };
+        let vy = (2.0 * SHOT_G * (apex - sy).max(0.5)).sqrt();
+        let tt = (vy + (2.0 * SHOT_G * (apex - 2.0)).sqrt()) / SHOT_G;
+        let vx = (tx - sx) / tt;
+        self.shots.push(Shot { k: 5, x: sx, y: sy, vx, vy, turn: 0.0, spin: 0.0, age: 0.0 });
+        self.snd(Snd::Fire);
+    }
+
+    /// Its lava: each pool cools and goes; while it is hot it burns her if she stands in it (not while it is just forming, or cooling).
+    fn pools_step(&mut self, dt: f32) {
+        for p in &mut self.pools {
+            p.t += dt;
+        }
+        self.pools.retain(|p| p.t < p.life);
+        let (hw, _) = self.size();
+        let on = self.p.y < 2.15;
+        let hot = self.pools.iter().find(|p| p.t > 0.04 && p.t < p.life - 0.3 && (self.p.x - p.x).abs() < p.w / 2.0 + hw * 0.5).map(|p| p.x);
+        if let (true, Some(x)) = (on, hot) {
+            self.hit(x);
+        }
+    }
+
+    /// A bone hit back has reached its mouth: a twentieth of its life.
     fn dragon_hit(&mut self) {
         let Some(d) = self.dragon.as_mut() else { return };
         if d.phase != 2 {
@@ -1673,12 +1827,13 @@ impl Game {
         if hp <= 0 {
             self.bonus += 1000;
             self.shots.retain(|s| s.k == 4);
+            self.pools.clear();
             self.p.inv = 6.0;
             self.shout("IT FALLS!");
-        } else if hp == 6 || hp == 3 {
+        } else if hp == 13 || hp == 6 {
             // (each third of its life gone, it gets angrier: it roars, and its bones come quicker)
             self.snd(Snd::Roar);
-            self.shout(if hp == 6 { "IT'S ANGRY!" } else { "ONE MORE PUSH!" });
+            self.shout(if hp == 13 { "IT'S ANGRY!" } else { "ONE MORE PUSH!" });
         }
     }
 
@@ -1703,15 +1858,28 @@ impl Game {
                     s.x += s.vx * dt;
                     s.y += s.vy * dt;
                     // (on the ground: it rolls on, at her)
-                    if s.y <= 2.3 && s.vy < 0.0 {
-                        s.y = 2.3;
+                    if s.y <= 2.45 && s.vy < 0.0 {
+                        s.y = 2.45;
                         s.k = 2;
-                        s.vx = s.vx.min(-1.6).max(-3.6);
+                        s.vx = s.vx.min(-2.8).max(-5.5);
                         s.spin = s.vx * 120.0;
                     }
                 }
                 2 => s.x += s.vx * dt,
                 3 => s.x += s.vx * dt,
+                5 => {
+                    s.vy -= SHOT_G * dt;
+                    s.x += s.vx * dt;
+                    s.y += s.vy * dt;
+                    if s.y <= 2.0 && s.vy < 0.0 {
+                        let x = s.x;
+                        self.shots.remove(i);
+                        let life = [2.5, 3.0, 3.5][self.dragon.as_ref().map_or(0, |d| if d.hp > 13 { 0 } else if d.hp > 6 { 1 } else { 2 })];
+                        self.pools.push(Pool { x, w: POOL_W, t: 0.0, life });
+                        self.snd(Snd::Sizzle);
+                        continue;
+                    }
+                }
                 _ => {
                     // back into its mouth
                     if let Some((tx, ty)) = target {
@@ -1737,21 +1905,27 @@ impl Game {
             if s.k == 1 || s.k == 2 {
                 // swung at, in front of her: back it goes
                 let reach = (s.x - px) * pdir;
-                if swinging && reach > -0.5 && reach < 1.9 && s.y > py - 0.6 && s.y < py + ph + 1.2 {
+                if swinging && reach > -0.5 && reach < 2.3 && s.y > py - 0.6 && s.y < py + ph + 1.5 {
                     let s = &mut self.shots[i];
                     s.k = 4;
                     s.spin = 1400.0;
                     cracks.push((s.x, s.y));
                     continue;
                 }
-                if (s.x - px).abs() < hw + 0.3 && s.y > py - 0.3 && s.y < py + ph + 0.2 {
+                if (s.x - px).abs() < hw + 0.42 && s.y > py - 0.42 && s.y < py + ph + 0.3 {
                     let s = self.shots.remove(i);
                     cracks.push((s.x, s.y));
                     hit_from = Some(s.x + 1.0);
                     continue;
                 }
             }
-            if s.k == 3 && (s.x - px).abs() < hw + 0.35 && py < 2.8 {
+            // (a fireball hurts only as it drops into where it lands, the spot that glows: not passing over on the way)
+            if s.k == 5 && s.vy < 0.0 && (land_x(s) - px).abs() < POOL_W / 2.0 + hw * 0.5 && s.y > py - 0.2 && s.y < py + ph + 0.18 {
+                self.shots.remove(i);
+                hit_from = Some(px + 1.0);
+                continue;
+            }
+            if s.k == 3 && (s.x - px).abs() < hw + SPIKE_W && py < 2.0 + SPIKE_H {
                 hit_from = Some(s.x + 1.0);
             }
         }
@@ -1910,6 +2084,7 @@ impl Game {
             return;
         }
         self.dragon_step(dt);
+        self.pools_step(dt);
         if self.state != PLAY {
             return;
         }
@@ -2064,4 +2239,48 @@ impl Game {
             self.next_item = START + 60.0;
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn typed(g: &mut Game, s: &str) {
+        for ch in s.chars() {
+            g.key_down(&ch.to_string());
+        }
+    }
+
+    #[test]
+    fn the_password_starts_a_run_at_the_dragon_that_keeps_no_bests() {
+        let mut g = Game::new(7);
+        assert_eq!(g.state, TITLE);
+        typed(&mut g, PASSWORD);
+        assert_eq!(g.state, PLAY);
+        assert!(g.cheat);
+        assert!(g.lapn(g.p.x) >= 7, "it starts at the dragon");
+        // started over: still at the dragon
+        g.key_down("r");
+        assert!(g.lapn(g.p.x) >= 7);
+        // a game over keeps no best
+        g.game_over();
+        assert!(!g.newbest);
+        assert_eq!(g.best, 0);
+    }
+
+    #[test]
+    fn without_the_password_a_run_starts_in_the_meadow() {
+        let mut g = Game::new(7);
+        typed(&mut g, "bone");
+        g.key_down("Return");
+        assert_eq!(g.state, PLAY);
+        assert!(!g.cheat);
+        assert_eq!(g.lapn(g.p.x), 0);
+    }
+}
+
+/// Where a fireball will come down on the ground (height 2), from where it is and how it is going.
+fn land_x(s: &Shot) -> f32 {
+    let tl = (s.vy + (s.vy * s.vy + 2.0 * SHOT_G * (s.y - 2.0).max(0.0)).sqrt()) / SHOT_G;
+    s.x + s.vx * tl
 }
