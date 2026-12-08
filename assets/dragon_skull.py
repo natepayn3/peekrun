@@ -96,13 +96,32 @@ class Art:
         self.lv = np.zeros((h, w))
         self.mat = np.zeros((h, w), np.int8)
         self.rng = np.random.default_rng(seed)
+        #  what is drawn can be drawn small and turned (`place`): the heap's fallen skull is the same skull
+        self.s, self.turn, self.at = 1.0, 0.0, (0.0, 0.0)
+        #  its cracks (their points) and its holes (their masks), kept for the fire that shows through them (`hot`)
+        self.cracks, self.holes, self.cracking = [], [], False
+
+    def place(self, s=1.0, turn=0.0, at=(0.0, 0.0)):
+        """From here on everything is drawn `s` as big, turned `turn` degrees about the corner, and moved to `at`."""
+        self.s, self.turn, self.at = s, math.radians(turn), at
+
+    def tf(self, pts):
+        if self.s == 1.0 and self.turn == 0.0 and self.at == (0.0, 0.0):
+            return pts
+        c, sn = math.cos(self.turn) * self.s, math.sin(self.turn) * self.s
+        return [(self.at[0] + c * x - sn * y, self.at[1] + sn * x + c * y) for x, y in pts]
+
+    def rad(self, r):
+        return r if self.s == 1.0 else max(2, round(r * self.s))
 
     def mask(self, pts):
         im = Image.new("L", (self.w, self.h), 0)
-        ImageDraw.Draw(im).polygon([(round(x), round(y)) for x, y in pts], fill=255)
+        ImageDraw.Draw(im).polygon([(round(x), round(y)) for x, y in self.tf(pts)], fill=255)
         return np.array(im) > 0
 
     def oval(self, cx, cy, rx, ry):
+        if self.s != 1.0 or self.turn != 0.0 or self.at != (0.0, 0.0):
+            return self.mask([(cx + rx * math.cos(t / 12 * math.pi), cy + ry * math.sin(t / 12 * math.pi)) for t in range(24)])
         im = Image.new("L", (self.w, self.h), 0)
         ImageDraw.Draw(im).ellipse([cx - rx, cy - ry, cx + rx, cy + ry], fill=255)
         return np.array(im) > 0
@@ -112,6 +131,7 @@ class Art:
         a shadow down and to the right on what it lies on."""
         if not m.any():
             return
+        r = self.rad(r)
         d = depth(m, r)
         h = blur(np.sqrt(np.clip(d / r, 0, 1)))
         gy, gx = np.gradient(h)
@@ -135,6 +155,8 @@ class Art:
         """A hole in the bone: dark, deeper in the middle, its far wall (the lower right, which faces the light) lit."""
         if not m.any():
             return
+        self.holes.append(m)
+        r = self.rad(r)
         d = depth(m, r)
         h = blur(np.clip(d / r, 0, 1))
         gy, gx = np.gradient(h)
@@ -147,6 +169,9 @@ class Art:
     def darken(self, pts, k=0.3, width=1, lip=0.12):
         """A crack or a groove: a dark line on the bone, with a lit lip under it."""
         im = Image.new("L", (self.w, self.h), 0)
+        pts = self.tf(pts)
+        if self.cracking:
+            self.cracks.append(pts)
         ImageDraw.Draw(im).line([(round(x), round(y)) for x, y in pts], fill=255, width=width)
         line = np.array(im) > 0
         under = np.zeros_like(line)
@@ -159,6 +184,7 @@ class Art:
         """A crack that wanders from (x, y), now and then forking."""
         pts = [(x, y)]
         a = heading
+        self.cracking = True
         for _ in range(steps):
             a += self.rng.uniform(-0.6, 0.6)
             x += math.cos(a) * self.rng.uniform(2.5, 5.0)
@@ -168,6 +194,7 @@ class Art:
                 b = a + self.rng.choice([-1.1, 1.1])
                 self.darken([(x, y), (x + math.cos(b) * 6, y + math.sin(b) * 6)], k * 0.8)
         self.darken(pts, k)
+        self.cracking = False
 
     def stain(self, m, amount=0.5):
         """Old blood on a tooth: some of its pixels, more towards its tip."""
@@ -248,6 +275,17 @@ def tooth(x, y, length, w, down=True, hook=0.0):
 
 def skull(seed=11):
     a = Art(SKULL_W, SKULL_H, seed)
+    build_skull(a)
+    return a.image()
+
+
+def build_skull(a, far=True):
+    #  the teeth of its far side, seen between the near ones: darker, and a little ahead of them
+    if far:
+        for i in range(14):
+            x = 60 + i * 22
+            ln = [15, 21, 12, 18, 13, 20, 11][i % 7]
+            a.plate(a.mask(tooth(x, 231 + x / 90, ln, 9 + ln * 0.1, hook=ln * 0.12)), r=3, mat=M_TOOTH, seam=0.2, bulge=2.0, base=-0.42)
     #  behind it all: the far horn, and great spikes swept back along the top of its head (the far ones darker)
     far = quad((350, 80), (392, 40), (408, 0), 26)
     a.plate(a.mask(band(far, 30, 5)), r=8, base=-0.2)
@@ -308,12 +346,22 @@ def skull(seed=11):
         m = a.mask(tooth(x, 230, ln, w, hook=10))
         a.plate(m, r=4, mat=M_TOOTH, seam=0.24, bulge=2.0)
         a.stain(m, 0.8)
-    return a.image()
 
 
 def jaw(seed=12):
     """Its lower jaw, shut: in the same space as the skull, only its own rows of it kept (from JAW_TOP down)."""
     a = Art(SKULL_W, SKULL_H, seed)
+    build_jaw(a)
+    return a.image(crop=(0, JAW_TOP, SKULL_W, SKULL_H))
+
+
+def build_jaw(a, far=True):
+    #  the teeth of its far side, darker, between the near ones
+    if far:
+        for i in range(14):
+            x = 51 + i * 22
+            ln = [14, 19, 11, 17, 12, 18][i % 6]
+            a.plate(a.mask(tooth(x, 246, ln, 9 + ln * 0.1, down=False, hook=-ln * 0.1)), r=3, mat=M_TOOTH, seam=0.2, bulge=2.0, base=-0.42)
     #  barbs under its chin
     for b, t, w in (((70, 288), (60, 318), 14), ((134, 298), (128, 326), 15), ((204, 302), (202, 329), 15), ((272, 298), (276, 326), 14),
                     ((334, 286), (344, 312), 12)):
@@ -336,7 +384,6 @@ def jaw(seed=12):
     a.darken(quad((30, 256), (190, 266), (390, 252)), 0.18)
     for x, y, n, h in ((110, 266, 8, 0.4), (220, 276, 7, -0.2), (380, 262, 6, 2.0)):
         a.crack(x, y, n, h)
-    return a.image(crop=(0, JAW_TOP, SKULL_W, SKULL_H))
 
 
 def claw(seed=13):
@@ -367,6 +414,27 @@ def claw(seed=13):
     a.plate(a.oval(182, 68, 26, 20), r=10, base=0.04)
     a.plate(a.oval(198, 54, 15, 12), r=6, base=-0.06)
     for x, y, n, hd in ((214, 38, 7, -0.9), (112, 56, 5, 3.0), (176, 70, 5, 0.5), (240, 10, 6, -1.0)):
+        a.crack(x, y, n, hd)
+    return a.image()
+
+
+ARM_W, ARM_H, ARM_ELBOW = 96, 160, (42, 126)
+
+
+def arm(seed=16):
+    """Its upper arm, behind its head: the elbow the forearm hangs from (at ARM_ELBOW in the picture: the game puts that on the top of
+    the forearm, where it turns), a great knuckle of a joint, and the bone going up and back from it to a shoulder out of sight."""
+    a = Art(ARM_W, ARM_H, seed)
+    ex, ey = ARM_ELBOW
+    #  the far bone, darker, and the near one over it
+    a.plate(a.mask(band(quad((ex + 14, ey - 8), (ex + 30, 70), (ex + 46, -10), 20), 34, 40)), r=12, base=-0.3)
+    a.plate(a.mask(band(quad((ex, ey - 6), (ex + 10, 66), (ex + 24, -10), 20), 40, 46)), r=14, base=-0.12)
+    a.darken(quad((ex + 6, ey - 30), (ex + 14, 60), (ex + 24, 0)), 0.16)
+    #  the joint: two knuckles side by side, and a boss of bone over where they meet
+    a.plate(a.oval(ex + 16, ey + 2, 24, 21), r=10, base=-0.2)
+    a.plate(a.oval(ex - 6, ey, 28, 25), r=12, base=-0.04)
+    a.plate(a.oval(ex + 2, ey - 22, 15, 12), r=6, base=-0.1)
+    for x, y, n, hd in ((ex + 8, 84, 7, -1.4), (ex - 14, ey - 6, 5, 0.6), (ex + 20, 30, 6, -1.2)):
         a.crack(x, y, n, hd)
     return a.image()
 

@@ -1433,11 +1433,12 @@ def main():
     for i, kind in enumerate(("pause", "sound", "quiet")):
         sheet.paste(pad_small(kind), (i * 28, top + 2 * TPAD))
     print("the pads are at", top)
-    #  the world (make_world.py), to the right of all that: the sheet is 1024 across, and src/atlas.rs says where each picture of it is
+    #  the world (make_world.py), to the right of all that: the sheet is 2048 across, and src/atlas.rs says where each picture of it is
+    #  (and no taller than it is wide: a sheet over 4096 either way is more than some phones' graphics will take)
     import make_world
     pictures = make_world.everything()
-    spots, deep = make_world.pack(pictures, 256, 768)
-    whole = Image.new("RGBA", (1024, max(sheet.height, deep)), (0, 0, 0, 0))
+    spots, deep = make_world.pack(pictures, 256, 1792)
+    whole = Image.new("RGBA", (2048, max(sheet.height, deep)), (0, 0, 0, 0))
     whole.paste(sheet, (0, 0))
     for name, ims in pictures.items():
         for im, (x, y, w, h) in zip(ims, spots[name]):
@@ -1447,6 +1448,9 @@ def main():
              "pub const SHEET_W: f32 = %d.0;" % sheet.width, "pub const SHEET_H: f32 = %d.0;" % sheet.height]
     for name, rects in spots.items():
         lines.append("pub const %s: [[f32; 4]; %d] = [%s];" % (name, len(rects), ", ".join("[%d.0, %d.0, %d.0, %d.0]" % r for r in rects)))
+    #  (and the dragon's own numbers: where its pieces go)
+    for name, pairs in __import__("make_dragon").CONSTS.items():
+        lines.append("pub const %s: [[f32; 2]; %d] = [%s];" % (name, len(pairs), ", ".join("[%d.0, %d.0]" % tuple(p) for p in pairs)))
     src = os.path.join(where, "..", "src") if os.path.isdir(os.path.join(where, "..", "src")) else where
     with open(os.path.join(src, "atlas.rs"), "w") as f:
         f.write("\n".join(lines) + "\n")
