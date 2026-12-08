@@ -2,7 +2,7 @@
 
 use crate::canvas::*;
 use crate::fx::{Particles, Shape};
-use crate::game::{Game, OVER, PLAY};
+use crate::game::{Game, GRAB_S, OVER, PLAY, SWING_S, VICTORY, WON};
 use crate::scene::{cd, fract, md, pk, rnd, sd, Scene, K};
 
 /// How tall the sheet of pictures is, in its own pixels: ten rows of her, 66 each, three of the bite, two of fish, and the critters (see `critter`).
@@ -25,11 +25,14 @@ pub fn draw(c: &mut Canvas, s: &mut Scene, g: &Game, k: &K) {
     weather(c, s, g, k);
     ground(c, g, k);
     hazards(c, s, g, k);
+    dragon(c, g, k);
     pickups(c, g, k);
     for (i, e) in g.foes_seen().enumerate() {
         critter(c, g, k, i, e);
     }
     peek(c, s, g, k);
+    club(c, g, k);
+    shots(c, g, k);
     bursts(c, s, g, k);
 }
 
@@ -507,14 +510,22 @@ fn peek(c: &mut Canvas, s: &Scene, g: &Game, k: &K) {
     let px = fx0 + ((p.x - cam) * cs / dotv).round() * dotv;
     let fy = fy0 + jy + ((10.0 - p.y) * cs / dotv).round() * dotv + ph / 44.0;
     let (shark, inv, over) = (p.shark > 0.0, p.inv > 0.0, g.state == OVER);
-    let face = if shark && !over { if p.bite > 0.0 { 4 } else { 3 } } else if inv || over { 2 } else if s.joy.x > 0.2 { 1 } else { 0 };
+    let won = g.state == VICTORY || g.state == WON;
+    let face = if won { 1 } else if shark && !over { if p.bite > 0.0 { 4 } else { 3 } } else if inv || over { 2 } else if s.joy.x > 0.2 { 1 } else { 0 };
     //  with a star: a glow in all its colours behind her (it flickers as the star runs out), and sparks
     let sk = s.sk.x.clamp(0.0, 1.0);
     c.ellipse(px, fy - ph * 0.5, ph * 0.62, k.rain.o(0.34 * sk * if g.start() < 0.25 { 0.5 + 0.5 * sd(time * 1400.0) } else { 1.0 }));
     c.ellipse(px, fy - ph * 0.5, ph * 0.44, WHITE.o(0.3 * sk));
     //  Her sheet leaves 10 of its 66 rows empty over her ears (her body is drawn small under a big head), so the picture is drawn that much
     //  bigger, from her feet: she stands as tall as she did
-    let (iw, ih) = (pw * 66.0 / 56.0, ph * 66.0 / 56.0);
+    let (mut iw, mut ih) = (pw * 66.0 / 56.0, ph * 66.0 / 56.0);
+    //  (picking up the dragon's bone: she bobs down for it and up again)
+    if p.grab > 0.0 {
+        let t = ((1.0 - p.grab / GRAB_S) / 0.6).min(1.0);
+        let squash = 0.14 * (std::f32::consts::PI * t).sin();
+        ih = ((ih * (1.0 - squash)) / dotv).round() * dotv;
+        iw = ((iw * (1.0 + 0.5 * squash)) / dotv).round() * dotv;
+    }
     let (col, row) = (g.pose() as f32, (face + if p.dir < 0.0 { 5 } else { 0 }) as f32);
     c.image(px - iw / 2.0, fy - ih, iw, ih, [col * 48.0 / SHEET_W, row * 66.0 / SHEET_H, (col + 1.0) * 48.0 / SHEET_W, (row + 1.0) * 66.0 / SHEET_H], if inv && g.state == PLAY && fract(time * 8.0) < 0.5 { 0.45 } else { 1.0 });
 
@@ -535,6 +546,207 @@ fn peek(c: &mut Canvas, s: &Scene, g: &Game, k: &K) {
     let (bw, bh) = (96.0 * dot, 66.0 * dot);
     let (left, u0, u1) = if p.dir < 0.0 { (hx - 76.0 * dot, fu + 96.0, fu) } else { (hx - 20.0 * dot, fu, fu + 96.0) };
     c.image(left, hy - 36.0 * dot, bw, bh, [u0 / SHEET_W, fv / SHEET_H, u1 / SHEET_W, (fv + 66.0) / SHEET_H], if t > 0.86 && fract(time * 15.0) < 0.5 { 0.0 } else { 1.0 });
+}
+
+/// Where a tile is across the view, and up it: its pixels.
+fn vx(k: &K, t: f32) -> f32 {
+    (t * TILE_PX).round() - (k.cam * TILE_PX).round()
+}
+fn vy(t: f32) -> f32 {
+    ((10.0 - t) * TILE_PX).round()
+}
+
+/// A part of the dragon: its picture's corner at (x, y) of the view's pixels, cut off along `cut` (the ground, while it rises out of it).
+fn dpart(c: &mut Canvas, k: &K, x: f32, y: f32, r: [f32; 4], cut: f32, alpha: f32, tint: [f32; 3]) {
+    let h = r[3].min(cut - y);
+    if h > 0.5 {
+        put(c, k, x, y, sub(r, 0.0, 0.0, r[2], h.floor()), false, alpha, tint);
+    }
+}
+
+/// The Bone Dragon: one of the wasteland's giants, got up again. Parts of the sheet (assets/make_dragon.py, whose OFFSET says where each one
+/// goes from where it stands on the ground): its wing behind, its ribcage (the wall), its neck of knuckles, its claw, its jaw and its skull.
+/// It rises out of the ground shaking, beats its wing, breathes, opens its mouth to spit and lifts its claw to slam; it flashes white when a
+/// bone hits it, glows from the fire inside it, and at the end shakes, falls to bits into the ground and is a heap of bones.
+fn dragon(c: &mut Canvas, g: &Game, k: &K) {
+    let Some(d) = &g.dragon else { return };
+    let time = k.time;
+    let (bx, gy) = (vx(k, d.x), vy(2.0));
+    if bx < -260.0 || bx > VIEW.0 + 220.0 {
+        return;
+    }
+    if d.phase == 0 {
+        //  under the ground: a few bones of it stick out, and now and then the ground over it trembles
+        put(c, k, bx - 150.0, gy - 26.0, sub(at::D_PILE[0], 0.0, 70.0, 300.0, 30.0), false, 1.0, [0.8; 3]);
+        return;
+    }
+    let pile = |c: &mut Canvas, a: f32| put(c, k, bx - 150.0, gy - 96.0, at::D_PILE[0], false, a, [1.0; 3]);
+    if d.phase == 4 {
+        return pile(c, 1.0);
+    }
+    //  how far out of the ground (rising), shaking (rising, and at the end), and how far its pieces have fallen
+    let rise = if d.phase == 1 { (d.t / 2.2).min(1.0) } else { 1.0 };
+    let rise = 1.0 - (1.0 - rise) * (1.0 - rise);
+    let shake = if d.phase == 1 && d.t < 2.2 { 2.0 } else if d.phase == 3 && d.t < 1.6 { 3.0 } else { 0.0 };
+    let jx = if shake > 0.0 { (sd(time * 2900.0) * shake).round() } else { 0.0 };
+    let (ox, oy) = (bx + jx, gy + ((1.0 - rise) * 310.0).round());
+    let cut = if d.phase == 1 { gy + 4.0 } else { VIEW.1 };
+    let flash = if d.phase == 2 { (1.0 - d.hurt / 0.16).clamp(0.0, 1.0) } else if d.phase == 3 && d.t < 1.6 { if fract(time * 10.0) < 0.5 { 0.8 } else { 0.0 } } else { 0.0 };
+    let fall = |i: f32| if d.phase == 3 { ((d.t - 1.5 - 0.12 * i).max(0.0)).powi(2) * 260.0 } else { 0.0 };
+    let gone = |i: f32| if d.phase == 3 { 1.0 - ((d.t - 2.2 - 0.12 * i) / 0.9).clamp(0.0, 1.0) } else { 1.0 };
+    let (cut3, tint) = if d.phase == 3 { (gy + 6.0, [1.0 - 0.3 * (d.t / 3.0).min(1.0); 3]) } else { (cut, [1.0; 3]) };
+    if d.phase == 3 && d.t > 1.5 {
+        pile(c, ((d.t - 1.7) / 1.0).clamp(0.0, 1.0));
+    }
+    //  (it breathes: its head and neck rise and fall a pixel or two)
+    let breathe = if d.phase == 2 { (sd(time * 110.0) * 2.0).round() } else { 0.0 };
+    let wf = if d.phase == 2 { [0, 1, 2, 1][((time * 5.0) as usize) % 4] } else { 0 };
+    let part = |c: &mut Canvas, i: f32, (dx, dy): (f32, f32), r: [f32; 4], white: Option<[f32; 4]>| {
+        let (x, y) = (ox + dx, oy + dy + fall(i).round());
+        let a = gone(i);
+        dpart(c, k, x, y, r, cut3, a, tint);
+        if let Some(w) = white.filter(|_| flash > 0.0) {
+            dpart(c, k, x, y, w, cut3, a * flash, [1.0; 3]);
+        }
+    };
+    part(c, 4.0, (-180.0, -342.0), at::D_WING[wf], None);
+    part(c, 2.0, (-24.0, -292.0), at::D_BODY[0], Some(at::D_BODY[1]));
+    //  the fire inside its ribs, beating as a heart does (quicker when it is hurt)
+    if d.phase < 3 || d.t < 1.6 {
+        let beat = fract(time * if d.hp > 3 { 1.1 } else { 1.9 });
+        let glow = 0.35 + 0.35 * (1.0 - beat * 3.0).max(0.0) + 0.3 * flash;
+        let (hx, hy) = (k.fx0 + (ox + 90.0) * k.cs / TILE_PX, k.fy0 + k.jy + (oy - 120.0) * k.cs / TILE_PX);
+        if oy - 120.0 < gy {
+            c.ellipse(hx, hy, 1.1 * k.cs, hex(0xff6a2a).o(0.18 * glow));
+            c.ellipse(hx, hy, 0.5 * k.cs, hex(0xffb050).o(0.3 * glow));
+        }
+    }
+    //  its neck: knuckles of bone from its shoulders to its head
+    for i in 0..5 {
+        let t = i as f32 / 4.0;
+        let (p0, p1, p2) = ((40.0, -160.0), (20.0, -200.0), (-6.0, -214.0));
+        let x = (1.0 - t) * (1.0 - t) * p0.0 + 2.0 * (1.0 - t) * t * p1.0 + t * t * p2.0;
+        let y = (1.0 - t) * (1.0 - t) * p0.1 + 2.0 * (1.0 - t) * t * p1.1 + t * t * p2.1 + breathe * t;
+        part(c, 3.0, (x.round() - 13.0, y.round() - 13.0), at::D_VERT[0], Some(at::D_VERT[1]));
+    }
+    let cf = (d.claw * 2.0).round() as usize;
+    part(c, 1.0, (-108.0, -132.0), at::D_CLAW[cf], Some(at::D_CLAW[cf + 3]));
+    let jf = (d.mouth * 3.0).round() as usize;
+    part(c, 0.0, (-124.0, -272.0 + breathe), at::D_JAW[jf], Some(at::D_JAW[jf + 4]));
+    part(c, 0.0, (-124.0, -272.0 + breathe), at::D_SKULL[0], Some(at::D_SKULL[1]));
+    //  its eye, a coal in the socket (it flares when it is about to spit, and as it rises)
+    if d.phase < 3 || d.t < 1.5 {
+        let (ex, ey) = (ox - 37.0, oy - 229.0 + breathe);
+        if ey < cut3 {
+            let lit = (0.55 + 0.45 * d.mouth.max(if d.phase == 1 { 1.0 } else { 0.0 })) * gone(0.0);
+            let (sx, sy) = (k.fx0 + ex * k.cs / TILE_PX, k.fy0 + k.jy + ey * k.cs / TILE_PX);
+            c.ellipse(sx, sy, 0.42 * k.cs, hex(0xff5020).o(0.25 * lit));
+            c.ellipse(sx, sy, 0.16 * k.cs, hex(0xffc060).o(0.9 * lit));
+            c.ellipse(sx, sy, 0.07 * k.cs, WHITE.o(lit));
+        }
+    }
+    //  the fire in its throat, when its mouth is open
+    if d.mouth > 0.2 && d.phase != 3 {
+        let (sx, sy) = (k.fx0 + (ox - 70.0) * k.cs / TILE_PX, k.fy0 + k.jy + (oy - 196.0 + breathe) * k.cs / TILE_PX);
+        c.ellipse(sx, sy, 0.4 * k.cs * d.mouth, hex(0xff8a3a).o(0.14 * d.mouth));
+    }
+}
+
+/// What the dragon throws: bones turning as they fly (a shadow under each on the ground), bones rolling, spikes of bone running out of the
+/// ground, and a bone she hit, going back, gold and fast.
+fn shots(c: &mut Canvas, g: &Game, k: &K) {
+    let gy = vy(2.0);
+    let dot = k.cs / TILE_PX;
+    for s in &g.shots {
+        let (x, y) = (vx(k, s.x), vy(s.y));
+        match s.k {
+            3 => {
+                let f = if s.age < 0.05 { 0 } else if s.age < 0.1 { 1 } else { 2 };
+                put(c, k, x - 20.0, gy - 38.0, at::D_SPIKES[f], false, 1.0, [1.0; 3]);
+            }
+            _ => {
+                if s.k == 1 {
+                    let h = ((y - gy).abs() / 200.0).min(1.0);
+                    c.oval(k.fx0 + x * dot, k.fy0 + k.jy + gy * dot, (0.35 - 0.15 * h) * k.cs, (0.1 - 0.04 * h) * k.cs, BLACK.o(0.3 - 0.15 * h));
+                }
+                let (sx, sy) = (k.fx0 + x * dot, k.fy0 + k.jy + y * dot);
+                if s.k == 4 {
+                    c.ellipse(sx, sy, 0.5 * k.cs, k.goldc.o(0.35));
+                }
+                let i = ((s.turn.rem_euclid(180.0) / 22.5).round() as usize) % 8;
+                put(c, k, x - 13.0, y - 13.0, at::D_BONE[i], false, 1.0, if s.k == 4 { [1.0, 0.92, 0.55] } else { [1.0; 3] });
+            }
+        }
+    }
+}
+
+/// The dragon's bone: lying on the ground in the arena, gleaming, until she picks it up; then in her paw, up held up in front of her, swung
+/// round in front of her when she swings it (a white sweep behind it), and lifted from the ground into her paw as she picks it up.
+fn club(c: &mut Canvas, g: &Game, k: &K) {
+    let K { cs, fx0, fy0, jy, time, .. } = *k;
+    let dot = cs / TILE_PX;
+    let pic = |c: &mut Canvas, x: f32, y: f32, a: f32, flip: bool| {
+        let i = ((a.rem_euclid(360.0) / 22.5).round() as usize) % 16;
+        sprite(c, k, fx0 + x * dot, fy0 + y * dot, at::D_CLUB[i], flip);
+    };
+    if let Some(cx) = g.arena.as_ref().and_then(|a| a.club) {
+        let (x, y) = (vx(k, cx), vy(2.0) - 4.0);
+        let pulse = 0.5 + 0.5 * sd(time * 300.0);
+        c.oval(fx0 + x * dot, fy0 + jy + (y + 3.0) * dot, 0.7 * cs, 0.16 * cs, k.goldc.o(0.2 + 0.25 * pulse));
+        pic(c, x - 10.0, y + jy / dot, 90.0, false);
+        if fract(time * 0.8) < 0.25 {
+            let t = fract(time * 0.8) / 0.25;
+            sprite(c, k, fx0 + (x - 4.0 + 18.0 * t) * dot, fy0 + jy + (y - 3.0) * dot, [172.0 + 16.0 * (t * 2.0).floor(), 2180.0, 16.0, 16.0], false);
+        }
+        //  and an arrow over it, bobbing, until she is near
+        if (g.p.x - cx).abs() > 1.2 {
+            let b = (sd(time * 260.0) * 3.0).round();
+            c.text("▼", fx0 + x * dot, fy0 + jy + (y - 26.0 + b) * dot, TextOpts { outline: Some((2.0 * k.u, hex(0x3a2a22))), ..t(14.0 * k.u, 800, 0.5, k.goldc) });
+        }
+    }
+    let p = &g.p;
+    if !p.club || g.state == OVER {
+        return;
+    }
+    let flip = p.dir < 0.0;
+    let px = vx(k, p.x);
+    let fy = vy(p.y);
+    let (hx, hy) = (px + 8.0 * p.dir, fy - 14.0);
+    if p.grab > 0.0 {
+        //  picking it up: it rises off the ground and turns up into her paw
+        let t = 1.0 - p.grab / GRAB_S;
+        let e = ((t - 0.25) / 0.6).clamp(0.0, 1.0);
+        let e = e * e * (3.0 - 2.0 * e);
+        let (gx, gy) = (vx(k, g.club_from) - 10.0, vy(2.0) - 4.0);
+        let x = gx + (hx - gx) * e;
+        let y = gy + (hy - gy) * e - 14.0 * (std::f32::consts::PI * e).sin();
+        pic(c, x, y + jy / dot, 90.0 + (35.0 * p.dir.signum() - 90.0) * e, false);
+        return;
+    }
+    let t = p.swing / SWING_S;
+    let rest = 35.0;
+    let a = if t >= 1.0 {
+        rest
+    } else if t < 0.55 {
+        let e = t / 0.55;
+        -60.0 + 205.0 * (1.0 - (1.0 - e) * (1.0 - e))
+    } else {
+        145.0 + (rest - 145.0) * ((t - 0.55) / 0.45)
+    };
+    //  the sweep: a fan of white lines where it has just been
+    if t < 0.7 {
+        let fade = 1.0 - t / 0.7;
+        let (sx, sy) = (fx0 + hx * dot, fy0 + jy + hy * dot);
+        let span = a.min(145.0);
+        let mut b = -60.0;
+        while b < span {
+            let r = cd(b - 90.0);
+            let (ux, uy) = (r * p.dir, sd(b - 90.0));
+            c.line(sx + ux * 10.0 * dot, sy + uy * 10.0 * dot, sx + ux * 24.0 * dot, sy + uy * 24.0 * dot, 3.0 * dot, WHITE.o(0.45 * fade * ((b + 60.0) / (span + 60.0).max(1.0))));
+            b += 12.0;
+        }
+    }
+    pic(c, hx, hy + jy / dot, a, flip);
 }
 
 /// A critter gone: a ring, and a small burst of stars. One bitten: a white flash, two rings going out, and a word.

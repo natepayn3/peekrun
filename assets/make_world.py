@@ -750,6 +750,8 @@ def everything():
         "CAP": [cap(l) for l in range(6)],
         "WALL": [wall(l) for l in range(6)],
         "LEDGE": [ledge(l) for l in range(6)],
+        #  the Bone Dragon, at the end of the Barrens (make_dragon.py)
+        **__import__("make_dragon").everything(),
     }
 
 

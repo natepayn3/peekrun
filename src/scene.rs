@@ -4,7 +4,7 @@
 
 use crate::canvas::*;
 use crate::fx::{Emitter, Particles, Shape, Spring};
-use crate::game::{Ev, Game, OVER, PLAY, TITLE};
+use crate::game::{clock_text, Ev, Game, DRAGON_HP, OVER, PLAY, TITLE, VICTORY, WON};
 
 /// The window's own colours.
 #[derive(Clone, Copy)]
@@ -145,6 +145,15 @@ pub struct Scene {
     pub t_gold: f32,
     pub t_power: f32,
     pub t_boom: f32,
+    /// (the dragon: a bone hit back or broken, the dragon hit, its slam, its fall, its rising, and beating it)
+    pub t_crack: f32,
+    pub t_dhit: f32,
+    pub t_slam: f32,
+    pub t_crumble: f32,
+    pub t_rise: f32,
+    pub t_win: f32,
+    /// Its health as the bar shows it a moment after (the part just lost shows white, and drains).
+    hpl: Spring,
     pub em: Vec<Emitter>,
     // the pointer
     pub hot: Option<Zone>,
@@ -172,7 +181,8 @@ impl Scene {
             hpop: Spring::new(0.0, 160.0, 12.0), dim: Spring::calm(1.0), ovk: Spring::lively(1.0), nt: Spring::over(0.0, 2.0), bi: [Spring::over(0.0, 2.0); 6],
             bg: Spring::new(0.0, 140.0, 11.0), sk: Spring::quick(0.0), hlp: Spring::new(0.0, 200.0, 10.0), bng: Spring::new(0.0, 260.0, 9.0),
             chp: Spring::over(0.0, 0.26), sb: Spring::over(1.0, 0.52), bm: Spring::over(1.0, 0.7), easyk: Spring::lively(0.0), xh: Spring::quick(0.0),
-            pill: Spring::calm(0.0), t_got: -1.0, t_gold: -1.0, t_power: -1.0, t_boom: -1.0, em: (0..16).map(|i| Emitter::new(i * 7 + 3)).collect(),
+            pill: Spring::calm(0.0), t_got: -1.0, t_gold: -1.0, t_power: -1.0, t_boom: -1.0, t_crack: -1.0, t_dhit: -1.0, t_slam: -1.0, t_crumble: -1.0, t_rise: -1.0, t_win: -1.0,
+            hpl: Spring::over(1.0, 0.6), em: (0..24).map(|i| Emitter::new(i * 7 + 3)).collect(),
             hot: None, pressed: None, song: String::new(), song_t: 9.0, bare: false, touch: false, held: [false; 4], knob: 0.0, fps: None,
         }
     }
@@ -212,6 +222,28 @@ impl Scene {
                 self.t_power = self.time;
             }
             Ev::Healed => self.hlp.impulse(160.0),
+            Ev::Rise => {
+                self.t_rise = self.time;
+                self.shk.impulse(200.0);
+            }
+            Ev::DragonHit => {
+                self.t_dhit = self.time;
+                self.shk.impulse(320.0);
+            }
+            Ev::Slam => {
+                self.t_slam = self.time;
+                self.shk.impulse(420.0);
+            }
+            Ev::Crumble => {
+                self.t_crumble = self.time;
+                self.shk.impulse(500.0);
+            }
+            Ev::Crack => self.t_crack = self.time,
+            Ev::Grab => {
+                self.joy.jump(1.0, 0.0);
+                self.t_power = self.time;
+            }
+            Ev::Victory => self.t_win = self.time,
             Ev::Boing => {
                 self.bng.impulse(9.0);
                 self.lsq.impulse(-7.0);
@@ -237,6 +269,8 @@ impl Scene {
         self.easyk.target = b01(g.easy);
         self.xh.target = b01(self.hot == Some(Zone::Close));
         self.pill.target = b01(self.hot == Some(Zone::Go));
+        self.hpl.target = g.dragon.as_ref().map_or(1.0, |d| d.hp.max(0) as f32 / DRAGON_HP as f32);
+        self.hpl.step(dt);
         for s in [&mut self.shk, &mut self.lsq, &mut self.joy, &mut self.fpop, &mut self.hpop, &mut self.dim, &mut self.ovk, &mut self.nt, &mut self.bg, &mut self.sk, &mut self.hlp, &mut self.bng, &mut self.chp, &mut self.sb, &mut self.bm, &mut self.easyk, &mut self.xh, &mut self.pill] {
             s.step(dt);
         }
@@ -247,7 +281,7 @@ impl Scene {
 
     /// Something is still moving: the next frame is wanted soon.
     pub fn lively(&self, g: &Game) -> bool {
-        g.state == PLAY || g.state == TITLE || (self.ovk.x - self.ovk.target).abs() > 0.002 || self.shk.x.abs() > 0.05
+        g.state == PLAY || g.state == TITLE || g.state == VICTORY || g.state == WON || (self.ovk.x - self.ovk.target).abs() > 0.002 || self.shk.x.abs() > 0.05
     }
 
     // ── the shape of the window, and the colours of the world ──
@@ -323,7 +357,7 @@ impl Scene {
         if g.state == TITLE && inside(ccx - 100.0 * u - 19.0 * u, ccy - 0.78 * cs, 44.0 * u, 28.0 * u) {
             return Some(Zone::Easy);
         }
-        if g.state == PLAY && g.p.shark > 0.0 && x >= k.fx0 && x < k.fx0 + k.fw && y >= k.fy0 && y < k.fy0 + k.fh {
+        if g.state == PLAY && (g.p.shark > 0.0 || g.p.club) && x >= k.fx0 && x < k.fx0 + k.fw && y >= k.fy0 && y < k.fy0 + k.fh {
             return Some(Zone::View);
         }
         if !self.bare && y < k.top {
@@ -363,7 +397,7 @@ impl Scene {
         if near(4, 19.0) {
             return Some(Pad::Pause);
         }
-        if g.p.shark > 0.0 && near(3, 36.0) {
+        if (g.p.shark > 0.0 || g.p.club) && near(3, 36.0) {
             return Some(Pad::Bite);
         }
         if x < w * 0.4 {
@@ -391,6 +425,10 @@ impl Scene {
             c.text("PEEK RUN", 22.0, top / 2.0 + 2.0, t(15.0, 800, 0.0, ink.o(0.85)));
             if g.muted {
                 c.text("sound off", w - 58.0, top / 2.0 + 2.0, t(11.0, 600, 1.0, faint));
+            }
+            //  the clock: how long she has been playing (it stops while paused, and for good once the run is won)
+            if state_shows_clock(g.state) {
+                c.text(&clock_text(g.clock), w / 2.0, top / 2.0 + 2.0, t(16.0, 800, 0.5, if g.state == WON { th.minthi } else { ink.o(0.9) }));
             }
             let xh = self.xh.x.clamp(0.0, 1.0);
             let (xx, xy) = (w - 30.0, top / 2.0 + 1.0);
@@ -423,6 +461,24 @@ impl Scene {
         self.em[11].draw(c, &Particles { at: sa, area: (0.4 * cs, 0.4 * cs), count: 90, life: (0.4, 0.9), speed: (120.0, 420.0), gravity: (0.0, 300.0), drag: 1.4, size: (6.0 * u, 1.0), colors: (hex(0xff7a3a), hex(0xff2b4a)), shape: Shape::Spark, glow: true, ..Default::default() }, time, false, Some(self.t_boom));
         //  the bits of it, thrown high and falling
         self.em[12].draw(c, &Particles { at: sa, area: (0.6 * cs, 0.5 * cs), count: 70, life: (0.7, 1.4), speed: (220.0, 620.0), direction: -90.0, spread: 150.0, gravity: (0.0, 1300.0), size: (9.0 * u, 4.0 * u), colors: (hex(0x9aa3b5), hex(0x58b368)), shape: Shape::Square, ..Default::default() }, time, false, Some(self.t_boom));
+        //  the dragon: a bone hit back (a crack of sparks), a hit in its mouth (fire and chips of bone), the dust of its slam, of its rising and
+        //  of its fall, and the trail of a bone on its way back
+        let (bone, bone_d, dust) = (hex(0xe2d4b6), hex(0xa8987e), hex(0xb8a682));
+        let ha = (wx(g.hx), wy(g.hy));
+        self.em[14].draw(c, &Particles { at: ha, area: (0.3 * cs, 0.3 * cs), count: 50, life: (0.2, 0.5), speed: (160.0, 420.0), drag: 2.0, size: (5.0 * u, 1.0), colors: (WHITE, k.goldc), shape: Shape::Spark, glow: true, ..Default::default() }, time, false, Some(self.t_crack));
+        self.em[15].draw(c, &Particles { at: ha, area: (0.8 * cs, 0.6 * cs), count: 160, life: (0.4, 1.0), speed: (150.0, 520.0), gravity: (0.0, 400.0), drag: 1.2, size: (7.0 * u, 1.0), colors: (hex(0xffd27a), hex(0xff5a2a)), shape: Shape::Spark, glow: true, ..Default::default() }, time, false, Some(self.t_dhit));
+        self.em[16].draw(c, &Particles { at: ha, area: (0.8 * cs, 0.5 * cs), count: 40, life: (0.6, 1.2), speed: (150.0, 420.0), direction: -60.0, spread: 120.0, gravity: (0.0, 1100.0), size: (6.0 * u, 3.0 * u), colors: (bone, bone_d), shape: Shape::Square, ..Default::default() }, time, false, Some(self.t_dhit));
+        if let Some(d) = &g.dragon {
+            let foot = wy(2.0);
+            self.em[17].draw(c, &Particles { at: (wx(d.x - 2.4), foot), area: (1.6 * cs, 0.2 * cs), count: 90, life: (0.5, 1.1), speed: (80.0, 300.0), direction: -100.0, spread: 120.0, gravity: (0.0, 300.0), drag: 1.5, size: (8.0 * u, 3.0 * u), colors: (dust, bone_d), ..Default::default() }, time, false, Some(self.t_slam));
+            self.em[18].draw(c, &Particles { at: (wx(d.x + 0.5), foot), area: (6.0 * cs, 0.3 * cs), count: 140, life: (0.8, 1.8), speed: (40.0, 160.0), direction: -90.0, spread: 50.0, gravity: (0.0, 40.0), drag: 0.8, size: (9.0 * u, 4.0 * u), colors: (dust, bone_d), opacity: (0.8, 0.0), ..Default::default() }, time, d.phase == 1 && d.t < 2.2, None);
+            self.em[19].draw(c, &Particles { at: (wx(d.x + 0.5), wy(4.0)), area: (6.0 * cs, 4.0 * cs), count: 200, life: (0.8, 1.6), speed: (60.0, 240.0), direction: -90.0, spread: 160.0, gravity: (0.0, 80.0), drag: 0.8, size: (12.0 * u, 5.0 * u), colors: (dust, hex(0x8f7f5e)), opacity: (0.85, 0.0), ..Default::default() }, time, d.phase == 3 && d.t > 1.2 && d.t < 3.0, None);
+            self.em[23].draw(c, &Particles { at: (wx(d.x), wy(5.0)), area: (4.0 * cs, 4.0 * cs), count: 120, life: (0.8, 1.6), speed: (200.0, 600.0), direction: -90.0, spread: 140.0, gravity: (0.0, 1200.0), size: (8.0 * u, 4.0 * u), colors: (bone, bone_d), shape: Shape::Square, ..Default::default() }, time, false, Some(self.t_crumble));
+        }
+        let spikes = g.shots.iter().find(|s| s.k == 3).map(|s| (wx(s.x), wy(2.0)));
+        self.em[21].draw(c, &Particles { at: spikes.unwrap_or((-999.0, -999.0)), area: (0.6 * cs, 0.1 * cs), count: 60, life: (0.3, 0.7), speed: (60.0, 200.0), direction: -60.0, spread: 60.0, gravity: (0.0, 500.0), size: (6.0 * u, 3.0 * u), colors: (dust, bone_d), ..Default::default() }, time, spikes.is_some() && playing, None);
+        let back = g.shots.iter().find(|s| s.k == 4).map(|s| (wx(s.x), wy(s.y)));
+        self.em[22].draw(c, &Particles { at: back.unwrap_or((-999.0, -999.0)), area: (0.2 * cs, 0.2 * cs), count: 80, life: (0.2, 0.45), speed: (10.0, 60.0), size: (6.0 * u, 1.0), colors: (WHITE, k.goldc), shape: Shape::Spark, glow: true, ..Default::default() }, time, back.is_some() && playing, None);
 
         // ── over the view: the hearts, the fish eaten, how far ──
         let dark = hex(0x101622);
@@ -458,7 +514,41 @@ impl Scene {
             bar(c, hbk, g.sharkt(), hex(0x6fb7e8));
             c.text(if touch { "tap  bite" } else { "X or click  bite" }, fx0 + 2.6 * cs, fy0 + (1.31 + 0.46 * hbk) * cs, TextOpts { outline: Some((2.5 * u, dark)), ..t(12.0 * u, 800, 0.0, WHITE) });
         }
-        c.text(&format!("{} m", g.dist()), fx0 + fw / 2.0, fy0 + 0.6 * cs, TextOpts { outline: Some((3.0 * u, dark)), ..t(17.0 * u, 800, 0.5, WHITE) });
+        if g.p.club {
+            let row = hbk + b01(shark);
+            let y = fy0 + (1.31 + 0.46 * row) * cs;
+            //  (the bone that is swung, turned to lie across: its grip is the middle of its picture)
+            pic(c, fx0 + 0.62 * cs - 9.0 * dot, y + 3.0 * dot, crate::atlas::D_CLUB[4]);
+            c.text(if touch { "tap  swing" } else { "X or click  swing" }, fx0 + 1.25 * cs, y, TextOpts { outline: Some((2.5 * u, dark)), ..t(12.0 * u, 800, 0.0, WHITE) });
+        }
+        //  the dragon's life, a red bar across the top, with its name under it (the part just lost shows pale, and drains); else how far
+        match g.dragon.as_ref().filter(|d| (1..=3).contains(&d.phase)) {
+            Some(d) => {
+                let rise = if d.phase == 1 { (d.t / 2.2).min(1.0) } else { 1.0 };
+                let have = d.hp.max(0) as f32 / DRAGON_HP as f32;
+                let lag = self.hpl.x.clamp(0.0, 1.0).max(have);
+                let (bw, bh) = (((8.4 * cs) / dot).round() * dot, ((0.3 * cs) / dot).round() * dot);
+                let jolt = if time - self.t_dhit < 0.35 { (sd(time * 4000.0) * 2.0).round() * dot } else { 0.0 };
+                let (bx, by) = (((fx0 + fw / 2.0 - bw / 2.0) / dot).round() * dot + jolt, fy0 + 0.46 * cs);
+                c.rect(bx - 2.0 * dot, by - 2.0 * dot, bw + 4.0 * dot, bh + 4.0 * dot, 0.0, dark.o(0.85));
+                c.rect(bx, by, bw * rise, bh, 0.0, hex(0x3a0a12));
+                c.rect(bx, by, bw * lag * rise, bh, 0.0, hex(0xffe0d8));
+                c.rect(bx, by, bw * have * rise, bh, 0.0, hex(0xd8203a));
+                c.rect(bx, by, bw * have * rise, 2.0 * dot, 0.0, hex(0xff7080));
+                c.rect(bx, by + bh - 2.0 * dot, bw * have * rise, 2.0 * dot, 0.0, hex(0x9a1028));
+                for i in 1..DRAGON_HP {
+                    c.rect(bx + (bw * i as f32 / DRAGON_HP as f32 / dot).round() * dot, by, dot, bh, 0.0, dark.o(0.55));
+                }
+                c.text("THE BONE DRAGON", fx0 + fw / 2.0 + jolt, by + bh + 0.3 * cs, TextOpts { outline: Some((2.5 * u, dark)), ..t(12.0 * u, 800, 0.5, hex(0xffd0c8)) });
+            }
+            None => {
+                c.text(&format!("{} m", g.dist()), fx0 + fw / 2.0, fy0 + 0.6 * cs, TextOpts { outline: Some((3.0 * u, dark)), ..t(17.0 * u, 800, 0.5, WHITE) });
+            }
+        }
+        //  (in a browser there is no bar over the view for the clock: it is in the view's corner)
+        if bare && state_shows_clock(g.state) {
+            c.text(&clock_text(g.clock), fx0 + fw - 0.45 * cs, fy0 + fh - 0.5 * cs, TextOpts { outline: Some((2.5 * u, dark)), ..t(13.0 * u, 800, 1.0, WHITE) });
+        }
 
         //  the song that has just started, at the foot of the view: it shows a while and goes
         if self.song_t < 4.5 && !self.song.is_empty() {
@@ -491,8 +581,13 @@ impl Scene {
             c.push_alpha(ovk.clamp(0.0, 1.0));
             c.push_move(0.0, (18.0 * (1.0 - ovk) / dot).round() * dot);
             let (bx, by) = (ccx - cw / 2.0, ccy - ch / 2.0);
-            c.rect(bx, by, cw, ch, pr, mix(tint, BLACK, 0.6).o(0.84));
-            c.rect_stroke(bx, by, cw, ch, pr, 1.2, ink.o(0.16));
+            let won = state == VICTORY || state == WON;
+            if !won {
+                c.rect(bx, by, cw, ch, pr, mix(tint, BLACK, 0.6).o(0.84));
+                c.rect_stroke(bx, by, cw, ch, pr, 1.2, ink.o(0.16));
+            } else {
+                self.victory(c, g, &k);
+            }
 
             let dark_out = mix(deep, BLACK, 0.6);
             if state == TITLE {
@@ -506,7 +601,7 @@ impl Scene {
                 c.text("PEEK RUN", ccx, ty, TextOpts { size: ts, weight: 800, ax: 0.5, paint: Paint::Linear([ccx - 3.0 * cs, 0.0], [ccx + 3.0 * cs, 0.0], &[(0.0, k.fishc), (0.5, k.goldc), (1.0, k.grass)]), outline: Some((2.5 * u, dark_out)), letter_dy: Some(&wave) });
                 c.text("an endless run, for fish", ccx, ccy - 1.35 * cs, t(13.5 * u, 600, 0.5, k.wtx.o(0.8)));
             }
-            if state >= 2 {
+            if state == 2 || state == OVER {
                 let still = state == OVER;
                 let wave = |n: usize| if still { 0.0 } else { 3.0 * u * sd(time * 120.0 - n as f32 * 50.0) };
                 c.text(if state == 2 { "PAUSED" } else { "GAME OVER" }, ccx, ccy - 2.25 * cs, TextOpts { outline: Some((2.5 * u, mix(deep, BLACK, 0.6))), letter_dy: Some(&wave), ..t(36.0 * u, 800, 0.5, k.wtx) });
@@ -536,19 +631,19 @@ impl Scene {
                 let (sw, sh) = (crate::atlas::SHEET_W, crate::atlas::SHEET_H);
                 let (x, y) = (((ccx - 52.0 * gd) / dot).round() * dot, ((ccy + 0.12 * cs - 13.0 * gd) / dot).round() * dot);
                 c.image(x, y, 104.0 * gd, 26.0 * gd, [lit / sw, 2212.0 / sh, (lit + 104.0) / sw, 2238.0 / sh], 1.0);
-                c.text(pk(state as usize, ["Play", "", "Go on", "Play again"]), ccx, ccy + 0.12 * cs, t((13.0 * gd).max(16.0 * u), 600, 0.5, mint));
+                c.text(pk(state as usize, ["Play", "", "Go on", "Play again", "Go on", "Play again"]), ccx, ccy + 0.12 * cs, t((13.0 * gd).max(16.0 * u), 600, 0.5, mint));
             } else {
                 pic(c, ccx, ccy - 0.05 * cs - jy, [lit, 2212.0, 104.0, 26.0]);
-                c.text(pk(state as usize, ["Play", "", "Go on", "Play again"]), ccx, ccy - 0.05 * cs, t(16.0 * u, 600, 0.5, mint));
+                c.text(pk(state as usize, ["Play", "", "Go on", "Play again", "Go on", "Play again"]), ccx, ccy - 0.05 * cs, t(16.0 * u, 600, 0.5, mint));
             }
             if !touch {
                 c.text("or press Enter", ccx, ccy + 0.55 * cs, t(11.0 * u, 400, 0.5, WHITE.o(0.6)));
             }
-            //  the keys
-            for r in 0..4 {
+            //  the keys (not on the victory cards)
+            for r in 0..if won { 0 } else { 4 } {
                 let y = ccy + (1.2 + r as f32 * 0.5) * cs;
                 c.text(pk(r, if touch { ["the stick", "the arrow", "hold it", "the jaws"] } else { ["← →", "Space", "hold it", "X or click"] }), ccx - 0.5 * cs, y, t(12.5 * u, 800, 1.0, k.wtx));
-                c.text(pk(r, ["run", "jump: over a critter, or onto it", "to jump higher", "bite, once she is a shark"]), ccx - 0.2 * cs, y, t(12.5 * u, 500, 0.0, k.wtx.o(0.82)));
+                c.text(pk(r, ["run", "jump: over a critter, or onto it", "to jump higher", "bite as a shark, or swing a bone"]), ccx - 0.2 * cs, y, t(12.5 * u, 500, 0.0, k.wtx.o(0.82)));
             }
             c.pop();
             c.pop_alpha();
@@ -583,7 +678,7 @@ impl Scene {
                 piece(bx, by, 0.0, 2382.0, 60.0, 60.0);
                 piece(bx + self.knob.clamp(-1.0, 1.0) * 15.0 * d, by, if self.held[0] { 60.0 } else { 0.0 }, 2442.0, 60.0, 60.0);
                 for i in 2..4 {
-                    if i < 3 || g.p.shark > 0.0 {
+                    if i < 3 || g.p.shark > 0.0 || g.p.club {
                         piece(at[i].0, at[i].1, i as f32 * 60.0, if self.held[i] { 2442.0 } else { 2382.0 }, 60.0, 60.0);
                     }
                 }
@@ -615,6 +710,51 @@ impl Scene {
             c.text(b, x, y, t(11.5, 400, 0.0, faint.o(0.8)));
             x += widths[i].1 + gap;
         }
+    }
+}
+
+fn state_shows_clock(state: u8) -> bool {
+    state != TITLE
+}
+
+impl Scene {
+    /// The cards that say the dragon is beaten: the first time VICTORY! (and on to round two), the second YOU WIN! with the time the run took.
+    /// Rays of gold turning behind big gold letters, confetti falling; the button and its key are the card's own, under them.
+    fn victory(&mut self, c: &mut Canvas, g: &Game, k: &K) {
+        let K { cs, u, fx0, fy0, fw, time, th, .. } = *k;
+        let (ccx, ccy) = (fx0 + fw / 2.0, fy0 + 4.6 * cs);
+        let dark = hex(0x101622);
+        let gold = k.goldc;
+        let since = (time - self.t_win).max(0.0);
+        let (rx, ry) = (ccx, ccy - 2.4 * cs);
+        for i in 0..16 {
+            let a = time * 10.0 + i as f32 * 22.5;
+            c.line(rx, ry, rx + 11.0 * cs * cd(a), ry + 11.0 * cs * sd(a), 0.8 * cs, gold.o(if i % 2 == 0 { 0.16 } else { 0.07 }));
+        }
+        c.ellipse(rx, ry, 2.6 * cs, gold.o(0.12));
+        c.rect(fx0 + 0.6 * cs, ccy - 3.45 * cs, fw - 1.2 * cs, 6.3 * cs, 0.3 * cs, dark.o(0.35));
+        let pop = (since * 2.5).clamp(0.0, 1.0);
+        let grow = 1.0 + 0.6 * (1.0 - pop) * (1.0 - pop);
+        let wave = |n: usize| 6.0 * u * sd(time * 220.0 - n as f32 * 45.0);
+        let (title, sub) = if g.state == VICTORY { ("VICTORY!", "the Bone Dragon falls to bits") } else { ("YOU WIN!", "the Bone Dragon is dust, for good") };
+        let ts = 66.0 * u * grow;
+        for (w, o) in [(16.0 * u, 0.1), (9.0 * u, 0.16), (4.0 * u, 0.24)] {
+            c.text(title, ccx, ry + 5.0 * u, TextOpts { outline: Some((w, BLACK.o(o))), letter_dy: Some(&wave), ..t(ts, 800, 0.5, BLACK.o(0.0)) });
+        }
+        c.text(title, ccx, ry, TextOpts { size: ts, weight: 800, ax: 0.5, paint: Paint::Linear([0.0, ry - 0.6 * cs], [0.0, ry + 0.6 * cs], &[(0.0, hex(0xfff6c0)), (0.45, gold), (1.0, hex(0xff8a3a))]), outline: Some((3.0 * u, hex(0x5a2a10))), letter_dy: Some(&wave) });
+        c.text(sub, ccx, ccy - 1.35 * cs, TextOpts { outline: Some((2.5 * u, dark)), ..t(15.0 * u, 700, 0.5, WHITE) });
+        c.text(&format!("time  {}", clock_text(g.clock)), ccx, ccy - 0.78 * cs, TextOpts { outline: Some((3.0 * u, dark)), ..t(19.0 * u, 800, 0.5, gold) });
+        if g.state == VICTORY {
+            c.text("next: the meadow again, with more critters, and no stars", ccx, ccy + 1.25 * cs, TextOpts { outline: Some((2.5 * u, dark)), ..t(12.5 * u, 600, 0.5, WHITE.o(0.9)) });
+        } else {
+            c.text(&g.final_text, ccx, ccy + 1.25 * cs, TextOpts { outline: Some((2.5 * u, dark)), ..t(14.0 * u, 700, 0.5, WHITE) });
+            let line = if g.newbest_time { "a new best time!".to_string() } else { format!("best time {}", clock_text(g.best_time)) };
+            let nb = g.newbest_time;
+            let wave2 = |n: usize| if nb { 2.5 * u * sd(time * 260.0 - n as f32 * 60.0) } else { 0.0 };
+            c.text(&line, ccx, ccy + 1.75 * cs, TextOpts { outline: Some((2.5 * u, dark)), letter_dy: Some(&wave2), ..t(13.5 * u, 800, 0.5, if nb { th.minthi } else { WHITE.o(0.75) }) });
+        }
+        //  confetti
+        self.em[20].draw(c, &Particles { at: (ccx, fy0 - 6.0), area: (fw, 6.0), count: 160, life: (2.0, 3.6), speed: (60.0, 200.0), direction: 90.0, spread: 50.0, gravity: (0.0, 140.0), drag: 0.4, size: (6.0 * u, 4.0 * u), colors: (gold, hex(0xff6ea8)), shape: Shape::Square, ..Default::default() }, time, true, None);
     }
 }
 

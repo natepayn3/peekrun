@@ -11,7 +11,7 @@
 //!   peekrun                                     the game
 //!   peekrun --shot FILE [--at S] [--size WxH]   a test's: a picture of the game after S seconds, drawn off the screen, with no window and no sound
 //!   peekrun --bench [N]                         a test's: how long N frames take to make ready
-//!   $PEEK_DEMO=0..9, $PEEK_LAND=0..5            a test's: the game plays itself, in that land (see game.rs)
+//!   $PEEK_DEMO=0..9|b|e, $PEEK_LAND=0..5        a test's: the game plays itself, in that land (see game.rs)
 //!
 //! It runs in a browser too (web/build.sh makes the page): the page is its window, what it keeps is the browser's, each song is fetched
 //! when it is first wanted, and where fingers play, what they press is drawn over the view. There the tests are in the page's address:
@@ -56,6 +56,8 @@ fn data_dir(app: &str) -> PathBuf {
 struct Saved {
     best: i32,
     easy: bool,
+    /// The fastest the run has been won in, in seconds (0: never).
+    best_time: f32,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -98,12 +100,12 @@ fn said(name: &str) -> Option<String> {
 }
 
 fn load() -> Saved {
-    let Some(v) = kept().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()) else { return Saved { best: 0, easy: false } };
-    Saved { best: v["best"].as_f64().unwrap_or(0.0) as i32, easy: v["easy"].as_bool().unwrap_or(false) }
+    let Some(v) = kept().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()) else { return Saved { best: 0, easy: false, best_time: 0.0 } };
+    Saved { best: v["best"].as_f64().unwrap_or(0.0) as i32, easy: v["easy"].as_bool().unwrap_or(false), best_time: v["best_time"].as_f64().unwrap_or(0.0) as f32 }
 }
 
 fn save(g: &Game) {
-    keep(&serde_json::to_string_pretty(&serde_json::json!({ "best": g.best, "easy": g.easy })).unwrap_or_default());
+    keep(&serde_json::to_string_pretty(&serde_json::json!({ "best": g.best, "easy": g.easy, "best_time": g.best_time })).unwrap_or_default());
 }
 
 /// The game and all that goes with it, whatever it is shown on.
@@ -125,11 +127,12 @@ impl Play {
         let saved = load();
         game.best = saved.best;
         game.easy = saved.easy;
+        game.best_time = saved.best_time;
         let mut play = Play { game, scene, audio: audio::Audio::new(sound), canvas: canvas::Canvas::new(), quit: false, sound_took: 0.0 };
         play.scene.bare = WEB;
         play.scene.touch = WEB && said("touch").is_some();
         play.scene.fps = said("fps").map(|_| String::new());
-        if let Some(v) = said("demo").and_then(|v| v.trim().chars().next()).filter(|c| c.is_ascii_digit()) {
+        if let Some(v) = said("demo").and_then(|v| v.trim().chars().next()).filter(|c| c.is_ascii_digit() || *c == 'b' || *c == 'e') {
             play.game.demo(v, said("land").and_then(|l| l.trim().parse().ok()));
             play.audio.muted = true;
         }
@@ -453,7 +456,7 @@ impl App {
         match self.play.scene.pad_at(x, y, w, h, &self.play.game) {
             Some(scene::Pad::Sound) => self.play.game.key_down("m"),
             Some(scene::Pad::Pause) => self.play.game.pause(),
-            Some(scene::Pad::Bite) => self.play.game.bite(),
+            Some(scene::Pad::Bite) => self.play.game.act(),
             Some(scene::Pad::Jump) => self.play.game.key_down("space"),
             Some(scene::Pad::Stick) => {
                 if self.stick.is_none() {
@@ -485,7 +488,7 @@ impl App {
             }
             Some(Zone::Go) => self.play.game.go(),
             Some(Zone::Easy) => self.play.game.toggle_easy(),
-            Some(Zone::View) => self.play.game.bite(),
+            Some(Zone::View) => self.play.game.act(),
             None => {}
         }
         self.play.events();
@@ -777,7 +780,7 @@ fn main() {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("Peek Run: an endless run, for fish.\n\n  peekrun                                     the game\n  peekrun --shot FILE [--at S] [--size WxH]   a picture of it after S seconds, drawn off the screen\n  peekrun --bench [N]                         how long N frames take to make ready\n\nKeys: Left/Right or A/D run · Space, Up, W or Z jump (hold it to jump higher) · X, F or a click bite, as a shark\n      P or Esc pause · R start over · M sound · Enter start · Q close");
+        println!("Peek Run: an endless run, for fish.\n\n  peekrun                                     the game\n  peekrun --shot FILE [--at S] [--size WxH]   a picture of it after S seconds, drawn off the screen\n  peekrun --bench [N]                         how long N frames take to make ready\n\nKeys: Left/Right or A/D run · Space, Up, W or Z jump (hold it to jump higher) · X, F or a click bite, as a shark (or swing the bone, at the dragon)\n      P or Esc pause · R start over · M sound · Enter start · Q close");
         return;
     }
     if args.iter().any(|a| a == "--shot" || a == "--bench") {

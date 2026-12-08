@@ -285,6 +285,33 @@ fn tones(s: Snd) -> Vec<Tone> {
         Snd::Shark => notes(&[196.0, 208.0, 196.0, 208.0, 262.0, 392.0], 90.0, 85.0, 0.7, 60.0, Tone { wave: Some(Wave::Saw), ..T }),
         Snd::Wind => vec![Tone { wave: noise, freq: 500.0, to: 1500.0, ms: 900.0, volume: 0.55, release: 400.0, ..T }, Tone { wave: noise, freq: 1500.0, to: 400.0, ms: 1700.0, delay: 800.0, volume: 0.5, release: 900.0, ..T }],
         Snd::Mark => notes(&[659.0, 880.0], 90.0, 90.0, 0.6, 80.0, T),
+        // the dragon: a roar (a low saw falling, a rasp of noise over it), a bone spat, a slam of its claw, a hit in the mouth, its fall
+        Snd::Roar => vec![
+            Tone { wave: Some(Wave::Saw), freq: 150.0, to: 52.0, ms: 900.0, volume: 0.9, release: 400.0, ..T },
+            Tone { wave: Some(Wave::Square), freq: 98.0, to: 46.0, ms: 800.0, delay: 60.0, volume: 0.45, release: 400.0, duty: 0.3, ..T },
+            Tone { wave: noise, freq: 700.0, to: 160.0, ms: 900.0, volume: 0.6, release: 500.0, ..T },
+        ],
+        Snd::Spit => vec![Tone { wave: noise, freq: 900.0, to: 300.0, ms: 110.0, volume: 0.6, release: 60.0, ..T }, Tone { wave: Some(Wave::Square), freq: 260.0, to: 150.0, ms: 110.0, volume: 0.45, release: 60.0, ..T }],
+        Snd::Swing => vec![Tone { wave: noise, freq: 2200.0, to: 600.0, ms: 120.0, volume: 0.45, release: 60.0, ..T }],
+        Snd::Crack => vec![
+            Tone { wave: noise, freq: 2600.0, to: 900.0, ms: 60.0, volume: 0.8, release: 50.0, ..T },
+            Tone { wave: Some(Wave::Square), freq: 880.0, to: 1480.0, ms: 90.0, volume: 0.55, release: 70.0, duty: 0.25, ..T },
+        ],
+        Snd::DragonHurt => vec![
+            Tone { wave: noise, freq: 1600.0, to: 200.0, ms: 220.0, volume: 0.9, release: 150.0, ..T },
+            Tone { wave: Some(Wave::Saw), freq: 320.0, to: 90.0, ms: 380.0, delay: 30.0, volume: 0.8, release: 200.0, ..T },
+        ],
+        Snd::Slam => vec![
+            Tone { wave: noise, freq: 500.0, to: 40.0, ms: 480.0, volume: 1.0, release: 380.0, ..T },
+            Tone { wave: Some(Wave::Sine), freq: 95.0, to: 38.0, ms: 420.0, volume: 1.0, release: 300.0, ..T },
+        ],
+        Snd::Crumble => {
+            let mut v = vec![Tone { wave: noise, freq: 1200.0, to: 80.0, ms: 1800.0, volume: 0.9, release: 900.0, ..T }];
+            v.extend([196.0, 165.0, 131.0, 98.0, 65.0].iter().enumerate().map(|(i, hz)| Tone { wave: Some(Wave::Saw), freq: *hz, to: hz * 0.8, ms: 260.0, delay: i as f32 * 220.0, volume: 0.6, release: 200.0, ..T }));
+            v
+        }
+        Snd::Fanfare => notes(&[523.0, 659.0, 784.0, 1047.0, 784.0, 1047.0, 1319.0, 1568.0], 140.0, 130.0, 0.8, 160.0, Tone { duty: 0.3, ..T }),
+        Snd::Grab => notes(&[440.0, 554.0, 659.0, 880.0], 70.0, 60.0, 0.7, 60.0, T),
     }
 }
 
