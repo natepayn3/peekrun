@@ -31,8 +31,9 @@ pub fn draw(c: &mut Canvas, s: &mut Scene, g: &Game, k: &K) {
     for (i, e) in g.foes_seen().enumerate() {
         critter(c, g, k, i, e);
     }
+    club(c, g, k, true);
     peek(c, s, g, k);
-    club(c, g, k);
+    club(c, g, k, false);
     shots(c, g, k);
     blows(c, s, g, k);
     bursts(c, s, g, k);
@@ -529,7 +530,16 @@ fn peek(c: &mut Canvas, s: &Scene, g: &Game, k: &K) {
         iw = ((iw * (1.0 + 0.5 * squash)) / dotv).round() * dotv;
     }
     let (col, row) = (g.pose() as f32, (face + if p.dir < 0.0 { 5 } else { 0 }) as f32);
-    c.image(px - iw / 2.0, fy - ih, iw, ih, [col * 48.0 / SHEET_W, row * 66.0 / SHEET_H, (col + 1.0) * 48.0 / SHEET_W, (row + 1.0) * 66.0 / SHEET_H], if inv && g.state == PLAY && fract(time * 8.0) < 0.5 { 0.45 } else { 1.0 });
+    let seen = if inv && g.state == PLAY && fract(time * 8.0) < 0.5 { 0.45 } else { 1.0 };
+    if let Some(f) = swing_frame(g) {
+        //  swinging the bone: one of its three pictures (wider than her others, and facing right: turned round to face left)
+        let r = at::P_SWING[face * 3 + f];
+        let wide = iw * r[2] / 48.0;
+        let (u0, u1) = if p.dir < 0.0 { (r[0] + r[2], r[0]) } else { (r[0], r[0] + r[2]) };
+        c.image(px - wide / 2.0, fy - ih, wide, ih, [u0 / SHEET_W, r[1] / SHEET_H, u1 / SHEET_W, (r[1] + r[3]) / SHEET_H], seen);
+    } else {
+        c.image(px - iw / 2.0, fy - ih, iw, ih, [col * 48.0 / SHEET_W, row * 66.0 / SHEET_H, (col + 1.0) * 48.0 / SHEET_W, (row + 1.0) * 66.0 / SHEET_H], seen);
+    }
 
     //  a bite: a shark's head comes out ahead of her, opens wide, snaps shut and goes. `t` runs 0 to 1 through it. It is six pictures of the
     //  sheet, under her own (make_sprites.py's `bite`), shown one after another: pixels as big as hers, and moved by whole ones.
@@ -1087,16 +1097,30 @@ fn blows(c: &mut Canvas, s: &Scene, g: &Game, k: &K) {
     }
 }
 
-/// The dragon's bone: lying on the ground in the arena, gleaming, until she picks it up; then in her paw, up held up in front of her, swung
-/// round in front of her when she swings it (a white sweep behind it), and lifted from the ground into her paw as she picks it up.
-fn club(c: &mut Canvas, g: &Game, k: &K) {
+/// Which picture of her swing she is in (make_sprites.py's SWING): winding up, swinging through, following through; none if she is not
+/// swinging.
+fn swing_frame(g: &Game) -> Option<usize> {
+    let p = &g.p;
+    let t = p.swing / SWING_S;
+    (p.club && p.grab <= 0.0 && t < 1.0 && g.state != OVER).then(|| if t < SWING_WIND { 0 } else if t < SWING_HIT_END { 1 } else { 2 })
+}
+/// The shares of a swing that are its wind-up, and that and its swing through.
+const SWING_WIND: f32 = 0.2;
+const SWING_HIT_END: f32 = 0.58;
+
+/// The dragon's bone: lying on the ground in the arena, gleaming, until she picks it up; then in her paw, held up in front of her, and
+/// lifted from the ground into her paw as she picks it up. Swung, it is a bat: cocked up behind her shoulder as she winds up, level out in
+/// front of her as she swings through (a flat white sweep round her front where it has just been), and carried on up past her shoulder
+/// as she follows through; it goes where her paws are in each picture of her swing. It is drawn twice, once before her (`behind`: what of it
+/// is behind her) and once after.
+fn club(c: &mut Canvas, g: &Game, k: &K, behind: bool) {
     let K { cs, fx0, fy0, jy, time, .. } = *k;
     let dot = cs / TILE_PX;
     let pic = |c: &mut Canvas, x: f32, y: f32, a: f32, flip: bool| {
         let i = ((a.rem_euclid(360.0) / 22.5).round() as usize) % 16;
         sprite(c, k, fx0 + x * dot, fy0 + y * dot, at::D_CLUB[i], flip);
     };
-    if let Some(cx) = g.arena.as_ref().and_then(|a| a.club) {
+    if let Some(cx) = g.arena.as_ref().and_then(|a| a.club).filter(|_| !behind) {
         let (x, y) = (vx(k, cx), vy(2.0) - 4.0);
         let pulse = 0.5 + 0.5 * sd(time * 300.0);
         c.oval(fx0 + x * dot, fy0 + jy + (y + 3.0) * dot, 0.7 * cs, 0.16 * cs, k.goldc.o(0.2 + 0.25 * pulse));
@@ -1127,6 +1151,9 @@ fn club(c: &mut Canvas, g: &Game, k: &K) {
     let fy = vy(p.y);
     let (hx, hy) = (px + 8.0 * p.dir, fy - 14.0);
     if p.grab > 0.0 {
+        if behind {
+            return;
+        }
         //  picking it up: it rises off the ground and turns up into her paw
         let t = 1.0 - p.grab / GRAB_S;
         let e = ((t - 0.25) / 0.6).clamp(0.0, 1.0);
@@ -1137,27 +1164,33 @@ fn club(c: &mut Canvas, g: &Game, k: &K) {
         pic(c, x, y + jy / dot, 90.0 + (35.0 * p.dir.signum() - 90.0) * e, false);
         return;
     }
-    let t = p.swing / SWING_S;
-    let rest = 35.0;
-    let a = if t >= 1.0 {
-        rest
-    } else if t < 0.55 {
-        let e = t / 0.55;
-        -60.0 + 205.0 * (1.0 - (1.0 - e) * (1.0 - e))
-    } else {
-        145.0 + (rest - 145.0) * ((t - 0.55) / 0.45)
+    let Some(f) = swing_frame(g) else {
+        //  at rest: held up in front of her
+        if !behind {
+            pic(c, hx, hy + jy / dot, 35.0, flip);
+        }
+        return;
     };
-    //  the sweep: a fan of white lines where it has just been
-    if t < 0.7 {
-        let fade = 1.0 - t / 0.7;
-        let (sx, sy) = (fx0 + hx * dot, fy0 + jy + hy * dot);
-        let span = a.min(145.0);
-        let mut b = -60.0;
-        while b < span {
-            let r = cd(b - 90.0);
-            let (ux, uy) = (r * p.dir, sd(b - 90.0));
-            c.line(sx + ux * 14.0 * dot, sy + uy * 14.0 * dot, sx + ux * 40.0 * dot, sy + uy * 40.0 * dot, 4.0 * dot, WHITE.o(0.45 * fade * ((b + 60.0) / (span + 60.0).max(1.0))));
-            b += 12.0;
+    //  swung: at her paws, pointing as that picture of her swing has it (a little further round as each goes on); behind her while she
+    //  winds up
+    if behind != (f == 0) {
+        return;
+    }
+    let t = p.swing / SWING_S;
+    let (lo, hi) = [(0.0, SWING_WIND), (SWING_WIND, SWING_HIT_END), (SWING_HIT_END, 1.0)][f];
+    let e = ((t - lo) / (hi - lo)).clamp(0.0, 1.0);
+    let a = at::P_SWING_BONE[f][0] + [-10.0, 22.0, -36.0][f] * (e - 0.5);
+    let (hx, hy) = (px + at::P_SWING_HAND[f][0] * p.dir, fy - at::P_SWING_HAND[f][1]);
+    if f == 1 {
+        //  the sweep: round her front, low (it is nearer than she is), from behind her to where the bone is now: brighter towards the bone
+        let (sx, sy) = scr(k, px, fy - 20.0);
+        let fade = 1.0 - e * 0.5;
+        let mut b = 205.0;
+        while b > 8.0 {
+            let w = 1.0 - (b - 8.0) / 197.0;
+            let (x0, y0, x1, y1) = (cd(b) * 48.0 * p.dir, sd(b) * 15.0, cd(b - 15.0) * 48.0 * p.dir, sd(b - 15.0) * 15.0);
+            c.line(sx + x0 * dot, sy + y0 * dot, sx + x1 * dot, sy + y1 * dot, (2.0 + 5.0 * w) * dot, WHITE.o((0.25 + 0.7 * w) * fade));
+            b -= 14.0;
         }
     }
     pic(c, hx, hy + jy / dot, a, flip);

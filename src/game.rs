@@ -1661,7 +1661,10 @@ impl Game {
                         // (what next: never the same thing twice together, so each comes round often. A slam the likeliest; bones;
                         // fire, its fireballs coming down about the arena, one at her, each leaving a pool of lava a while)
                         let w = [0.45, 0.3, 0.25];
-                        let w = [w[0] * (d.last != 2) as u8 as f32, w[1] * (d.last != 1) as u8 as f32, w[2] * (d.last != 3) as u8 as f32];
+                        //  (and no fire while there is still lava on the ground from the last, or a fireball in the air: there would be
+                        //  nowhere for more to come down, and it would only sit there with its mouth open)
+                        let burning = !self.pools.is_empty() || self.shots.iter().any(|s| s.k == 5);
+                        let w = [w[0] * (d.last != 2) as u8 as f32, w[1] * (d.last != 1) as u8 as f32, w[2] * (d.last != 3 && !burning) as u8 as f32];
                         let r = self.rng.f() * (w[0] + w[1] + w[2]);
                         if r < w[0] {
                             d.act = 2;
@@ -2266,6 +2269,27 @@ mod tests {
         g.game_over();
         assert!(!g.newbest);
         assert_eq!(g.best, 0);
+    }
+
+    #[test]
+    fn the_dragon_breathes_no_fire_while_its_lava_is_still_on_the_ground() {
+        let mut fires = 0;
+        for seed in 1..6 {
+            let mut g = Game::new(seed);
+            g.demo('b', None);
+            let mut was = 0;
+            for _ in 0..(60 * 60) {
+                g.frame(1.0 / 60.0, &Hands::default());
+                let Some(d) = g.dragon.as_ref().filter(|d| d.phase == 2) else { continue };
+                //  (as it starts on fire: nothing of the last should be left)
+                if d.act == 3 && was != 3 {
+                    fires += 1;
+                    assert!(g.pools.is_empty() && !g.shots.iter().any(|s| s.k == 5), "it starts on fire with lava still out");
+                }
+                was = d.act;
+            }
+        }
+        assert!(fires > 5, "it does still breathe fire ({fires} times)");
     }
 
     #[test]

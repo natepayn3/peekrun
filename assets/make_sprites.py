@@ -45,10 +45,12 @@ PAD = 6          # and the picture is drawn with this much to spare each side, c
 class Pic:
     """A picture being drawn: shapes with no smoothing, in the colours' names. Its numbers are as if she stood in the middle (x 23.5)."""
 
-    def __init__(self):
-        self.im = Image.new("RGBA", (CW + 2 * PAD, CH), (0, 0, 0, 0))
+    def __init__(self, pad=PAD):
+        #  (`pad`: how much to spare each side; a swing's pictures keep it all, see `outlined`)
+        self.pad = pad
+        self.im = Image.new("RGBA", (CW + 2 * pad, CH), (0, 0, 0, 0))
         self.d = ImageDraw.Draw(self.im)
-        self.o = PAD + SHIFT
+        self.o = pad + SHIFT
         self.tf = lambda x, y: (x, y)          # where a part's own numbers land in the picture: see picture()
 
     def px(self, x, y, c):
@@ -98,8 +100,11 @@ class Pic:
                 x, y = x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n
                 self.d.ellipse([round(x - r) + self.o, round(y - r), round(x - r) + self.o + w - 1, round(y - r) + w - 1], fill=rgb(c))
 
-    def outlined(self):
-        """The picture, cut to its size, with a dark outline round what was drawn."""
+    def outlined(self, tilt=0, keep=False):
+        """The picture, cut to its size (or all of it, if `keep`), with a dark outline round what was drawn. `tilt`: the whole of her
+        tipped over that many degrees about her feet first (clockwise), pixel for pixel."""
+        if tilt:
+            self.im = self.im.rotate(-tilt, resample=Image.NEAREST, center=(self.o + 23.5, CH - 3))
         out = self.im.copy()
         o = rgb(OUTLINE)
         for y in range(CH):
@@ -107,7 +112,7 @@ class Pic:
                 near = ((x + dx, y + dy) for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)))
                 if self.im.getpixel((x, y))[3] == 0 and any(self.im.getpixel(q)[3] for q in near if 0 <= q[0] < self.im.width and 0 <= q[1] < CH):
                     out.putpixel((x, y), o)
-        return out.crop((PAD, 0, PAD + CW, CH))
+        return out if keep else out.crop((self.pad, 0, self.pad + CW, CH))
 
 
 def along(pts, t):
@@ -563,23 +568,65 @@ TOP = round((CH - NECK) * (1 - BODY))
 
 
 def picture(pose, face="plain", shark=False):
-    p = Pic()
+    p = Pic(SWING_PAD if "tilt" in pose else PAD)
     dy = pose["dy"]
-    small = lambda x, y: (23.5 + (x - 23.5) * 0.86, CH - (CH - y) * BODY)
-    p.tf = small
+    #  (a swing's poses lean: everything above her feet is pushed across, more the higher it is, her head with her shoulders; and `turn`
+    #  narrows her body, turned part of the way round)
+    lean, turn = pose.get("lean", 0), pose.get("turn", 1)
+    small = lambda x, y: (23.5 + (x - 23.5) * 0.86 * turn + lean * (62 - y) / 23, CH - (CH - y) * BODY)
+    legs = lambda x, y: (23.5 + (x - 23.5) * 0.86, CH - (CH - y) * BODY)
+    p.tf = legs
     tail(p, [(x, y + dy) for x, y in pose["tail"]], shark)
-    p.tf = lambda x, y: (x, y + TOP if y < 20 else 20 + TOP + (y - 20) * 0.72)
+    p.tf = lambda x, y: (x + lean * 1.15, y + TOP if y < 20 else 20 + TOP + (y - 20) * 0.72)
     back_hair(p, dy, pose["sway"])
-    p.tf = small
+    p.tf = legs
     for pts, toe in pose["legs"]:
         leg(p, pts, toe, shark)
     #  the far arm behind her body, the near one in front of it
+    p.tf = small
     body(p, dy, pose["skirt"], pose["lift"])
     for pts in pose["arms"]:
         arm(p, [(x, y + dy) for x, y in pts])
-    p.tf = lambda x, y: (x, y + TOP)
+    p.tf = lambda x, y: (x + lean * 1.15, y + TOP)
     head(p, dy, face, shark)
-    return p.outlined()
+    return p.outlined(pose.get("tilt", 0), "tilt" in pose)
+
+
+#  Swinging the dragon's bone, like a bat: three pictures, facing right (the game turns them round). She winds up, leaning back on her back
+#  foot, her front foot off the ground, both paws on the bone up behind her shoulder; she swings through, stepping out and throwing her
+#  shoulders round after it, both arms out in front, her skirt and tail flung out by the turn; and she follows through, up on the toe of her
+#  back foot, her paws carried on up past her front shoulder and the bone up with them. All of her tips with it: back, then
+#  far forward, then upright again. `hands`: where her paws are (the bone's grip goes there), and `bone`: which
+#  way it points (degrees, 0 straight up, clockwise).
+#  (their pictures are wider than her others by SWING_PAD each side: she leans out of her own)
+SWING_PAD = 18
+SWING = [
+    dict(name="wind", dy=2, sway=-1.5, skirt=1, lift=0, lean=-1.5, turn=0.9, tilt=-13, hands=(9, 35), bone=-58,
+         tail=[(18, 53), (12, 57), (7, 60), (2, 58)],
+         legs=[([(20, 54), (16, 58), (17, 62)], 1), ([(27, 54), (33, 56), (32, 59)], 1)],
+         arms=[[(17, 41), (11, 40), (9, 35)], [(31, 41), (20, 42), (10, 36)]]),
+    dict(name="hit", dy=2, sway=3, skirt=4, lift=1, lean=2.0, turn=0.78, tilt=17, hands=(42, 38), bone=86,
+         tail=[(18, 51), (10, 49), (4, 44), (3, 37)],
+         legs=[([(20, 54), (13, 58), (8, 62)], 1), ([(27, 54), (34, 57), (37, 62)], 1)],
+         arms=[[(18, 41), (29, 42), (41, 39)], [(30, 41), (37, 40), (42, 38)]]),
+    dict(name="through", dy=0, sway=-2, skirt=2.5, lift=0, lean=1.0, turn=0.86, tilt=7, hands=(39, 32), bone=30,
+         tail=[(18, 50), (11, 54), (6, 53), (3, 48), (4, 43)],
+         legs=[([(20, 52), (24, 57), (20, 61)], 1), ([(27, 52), (30, 57), (32, 62)], 1)],
+         arms=[[(18, 39), (29, 37), (38, 33)], [(30, 39), (38, 38), (39, 32)]]),
+]
+
+
+def swing_hand(pose):
+    """Where her paws are in a swing's picture, from the middle of its bottom edge (across, and up)."""
+    x, y = pose["hands"]
+    y += pose["dy"]
+    px = 23.5 + (x - 23.5) * 0.86 * pose["turn"] + pose["lean"] * (62 - y) / 23
+    py = CH - (CH - y) * BODY
+    #  (tipped over with the rest of her, about her feet)
+    a = math.radians(pose["tilt"])
+    dx, dy = px - 23.5, py - (CH - 3)
+    px, py = 23.5 + dx * math.cos(a) - dy * math.sin(a), CH - 3 + dx * math.sin(a) + dy * math.cos(a)
+    return (round(px + SHIFT - 23.5), round(CH - py))
 
 
 #  The shark's bite: a shark's head that comes out ahead of her, opens wide and snaps shut. Six pictures, BW x BH pixels each, facing right (the
@@ -1437,6 +1484,11 @@ def main():
     #  (and no taller than it is wide: a sheet over 4096 either way is more than some phones' graphics will take)
     import make_world
     pictures = make_world.everything()
+    #  (her swing: three pictures for each face, facing right)
+    pictures["P_SWING"] = [picture(pose, face, shark) for face, shark in ROWS for pose in SWING]
+    consts = dict(__import__("make_dragon").CONSTS)
+    consts["P_SWING_HAND"] = [swing_hand(pose) for pose in SWING]
+    consts["P_SWING_BONE"] = [(pose["bone"], 0) for pose in SWING]
     spots, deep = make_world.pack(pictures, 256, 1792)
     whole = Image.new("RGBA", (2048, max(sheet.height, deep)), (0, 0, 0, 0))
     whole.paste(sheet, (0, 0))
@@ -1449,7 +1501,7 @@ def main():
     for name, rects in spots.items():
         lines.append("pub const %s: [[f32; 4]; %d] = [%s];" % (name, len(rects), ", ".join("[%d.0, %d.0, %d.0, %d.0]" % r for r in rects)))
     #  (and the dragon's own numbers: where its pieces go)
-    for name, pairs in __import__("make_dragon").CONSTS.items():
+    for name, pairs in consts.items():
         lines.append("pub const %s: [[f32; 2]; %d] = [%s];" % (name, len(pairs), ", ".join("[%d.0, %d.0]" % tuple(p) for p in pairs)))
     src = os.path.join(where, "..", "src") if os.path.isdir(os.path.join(where, "..", "src")) else where
     with open(os.path.join(src, "atlas.rs"), "w") as f:
