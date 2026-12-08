@@ -1341,9 +1341,8 @@ def deco(land, kind, step):
             d.line([(m, foot), mid, end], fill=rgb(FERN[land][n % 2]), width=3 if land == 3 else 2 if land == 0 else 1)
     return edged(im, line) if line else im
 
-#  What a finger presses, where there are no keys: a stick pushed left and right (the plate it stands in, and its knob as it is and held), jump and
-#  bite, each as it is and pressed; and three small ones (a pause, the
-#  sound on, the sound off).
+#  What a finger presses, where there are no keys: left, right, jump and bite, each as it is and pressed; and three small ones (a pause,
+#  the sound on, the sound off).
 TPAD = 60
 
 
@@ -1367,25 +1366,6 @@ def pad(kind, down):
             d.polygon([(x + 4, c + 12), (x + 11, c + 12), (x + 7, c + 2), (x + 8, c + 2)], fill=ink)
         d.line([(c - 17, c - 13), (c + 16, c - 13)], fill=ink, width=2)
         d.line([(c - 13, c + 13), (c + 20, c + 13)], fill=ink, width=2)
-    return im
-
-
-def stick_base():
-    """What the stick stands in: a round plate, as big as the jump one."""
-    im = Image.new("RGBA", (TPAD, TPAD), (0, 0, 0, 0))
-    d = ImageDraw.Draw(im)
-    d.ellipse([1, 1, TPAD - 2, TPAD - 2], fill=(16, 22, 34, 120), outline=(224, 230, 242, 170))
-    d.arc([5, 5, TPAD - 6, TPAD - 6], 200, 340, fill=(255, 255, 255, 60))
-    return im
-
-
-def stick_knob(down):
-    im = Image.new("RGBA", (TPAD, TPAD), (0, 0, 0, 0))
-    d = ImageDraw.Draw(im)
-    a, b = 14, TPAD - 15
-    d.ellipse([a, a, b, b], fill=(254, 214, 225, 240) if down else (224, 230, 242, 220), outline=(16, 22, 34, 210))
-    d.arc([a + 3, a + 3, b - 3, b - 3], 200, 340, fill=(255, 255, 255, 255))
-    d.arc([a + 3, a + 3, b - 3, b - 3], 20, 160, fill=(16, 22, 34, 70))
     return im
 
 
@@ -1471,12 +1451,9 @@ def main():
             for i in range(2):
                 sheet.paste(deco(land, kind, i), ((kind * 2 + i) * DECO, top + land * DECO))
     top += LANDS * DECO
-    sheet.paste(stick_base(), (0, top))
-    for i in range(2):
-        sheet.paste(stick_knob(i == 1), (i * TPAD, top + TPAD))
-    for i, kind in enumerate(("jump", "bite")):
+    for i, kind in enumerate(("left", "right", "jump", "bite")):
         for row in range(2):
-            sheet.paste(pad(kind, row == 1), ((i + 2) * TPAD, top + row * TPAD))
+            sheet.paste(pad(kind, row == 1), (i * TPAD, top + row * TPAD))
     for i, kind in enumerate(("pause", "sound", "quiet")):
         sheet.paste(pad_small(kind), (i * 28, top + 2 * TPAD))
     print("the pads are at", top)

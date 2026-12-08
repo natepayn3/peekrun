@@ -15,7 +15,7 @@
 //!
 //! It runs in a browser too (web/build.sh makes the page): the page is its window, what it keeps is the browser's, each song is fetched
 //! when it is first wanted, and where fingers play, what they press is drawn over the view. There the tests are in the page's address:
-//! ?demo=0..9&land=0..5, ?touch to show what fingers press without one, ?fps to write how fast it is drawn, ?quiet for no sound at all.
+//! ?demo=0..9&land=0..5, ?touch (or $PEEK_TOUCH) to show what fingers press without one, ?fps to write how fast it is drawn, ?quiet for no sound at all.
 
 mod audio;
 mod canvas;
@@ -130,7 +130,7 @@ impl Play {
         game.best_time = saved.best_time;
         let mut play = Play { game, scene, audio: audio::Audio::new(sound), canvas: canvas::Canvas::new(), quit: false, sound_took: 0.0 };
         play.scene.bare = WEB;
-        play.scene.touch = WEB && said("touch").is_some();
+        play.scene.touch = said("touch").is_some();
         play.scene.fps = said("fps").map(|_| String::new());
         if let Some(v) = said("demo").and_then(|v| v.trim().chars().next()).filter(|c| c.is_ascii_digit() || *c == 'b' || *c == 'e') {
             play.game.demo(v, said("land").and_then(|l| l.trim().parse().ok()));
@@ -260,8 +260,6 @@ struct App {
     held: HashSet<String>,
     /// The fingers on it, and where each is.
     fingers: HashMap<u64, (f32, f32)>,
-    /// The finger on the stick.
-    stick: Option<u64>,
     /// How long the last frames each took (?fps).
     times: Vec<f32>,
     /// And how long the game's own work in each took: what is left of a long frame is the browser's.
@@ -281,33 +279,22 @@ impl App {
     fn hands(&mut self) -> Hands {
         let h = |k: &str| self.held.contains(k);
         let mut hands = Hands { left: h("Left") || h("a"), right: h("Right") || h("d"), jump: h("space") || h("Up") || h("w") || h("z"), high: h("space") || h("Up") || h("w"), pad: None };
-        // what the fingers hold. The stick stays where it is: a thumb to one side of its middle pushes it that way
+        // what the fingers hold, where each is now: a thumb slid from one arrow to the other turns her round
         let (w, hh, _) = self.size();
-        let (at, d) = self.play.scene.pads(w, hh, &self.play.scene.k(w, hh, &self.play.game));
         let mut on = [false; 4];
-        let mut knob = 0.0;
-        if let Some(id) = self.stick {
-            match self.fingers.get(&id) {
-                Some(&(x, _)) if self.play.game.state == game::PLAY => {
-                    knob = ((x - at[0].0) / (15.0 * d)).clamp(-1.0, 1.0);
-                    on[0] = true;
-                    hands.left |= knob < -0.4;
-                    hands.right |= knob > 0.4;
+        if self.play.game.state == game::PLAY {
+            for &(x, y) in self.fingers.values() {
+                match self.play.scene.pad_at(x, y, w, hh, &self.play.game) {
+                    Some(scene::Pad::Left) => on[0] = true,
+                    Some(scene::Pad::Right) => on[1] = true,
+                    Some(scene::Pad::Jump) => on[2] = true,
+                    Some(scene::Pad::Bite) => on[3] = true,
+                    _ => {}
                 }
-                _ => self.stick = None,
             }
         }
-        self.play.scene.knob = knob;
-        for (id, &(x, y)) in self.fingers.iter() {
-            if self.stick == Some(*id) {
-                continue;
-            }
-            match self.play.scene.pad_at(x, y, w, hh, &self.play.game) {
-                Some(scene::Pad::Jump) => on[2] = true,
-                Some(scene::Pad::Bite) => on[3] = true,
-                _ => {}
-            }
-        }
+        hands.left |= on[0];
+        hands.right |= on[1];
         self.play.scene.held = on;
         hands.jump |= on[2];
         hands.high |= on[2];
@@ -462,7 +449,7 @@ impl App {
     }
 
     /// A finger came down.
-    fn finger(&mut self, id: u64, x: f32, y: f32, el: &ActiveEventLoop) {
+    fn finger(&mut self, _id: u64, x: f32, y: f32, el: &ActiveEventLoop) {
         let (w, h, _) = self.size();
         self.play.scene.touch = true;
         self.play.scene.hot = None;
@@ -471,11 +458,7 @@ impl App {
             Some(scene::Pad::Pause) => self.play.game.pause(),
             Some(scene::Pad::Bite) => self.play.game.act(),
             Some(scene::Pad::Jump) => self.play.game.key_down("space"),
-            Some(scene::Pad::Stick) => {
-                if self.stick.is_none() {
-                    self.stick = Some(id);
-                }
-            }
+            Some(scene::Pad::Left | scene::Pad::Right) => {}
             None => {
                 self.pointer = (x, y);
                 self.press(el);
@@ -777,7 +760,7 @@ fn note(text: Option<&str>) {
 }
 
 fn app(el: &EventLoop<()>) -> App {
-    App { play: Play::new(!WEB || said("quiet").is_none()), shown: None, making: Rc::new(RefCell::new(None)), wake: el.create_proxy(), asked: false, held: HashSet::new(), fingers: HashMap::new(), stick: None, times: Vec::new(), work: Vec::new(), card_took: 0.0, recent: Vec::new(), debt: 0.0, pads: gilrs::Gilrs::new().ok(), pointer: (-1e4, -1e4), last: Instant::now(), next: Instant::now(), failed: None }
+    App { play: Play::new(!WEB || said("quiet").is_none()), shown: None, making: Rc::new(RefCell::new(None)), wake: el.create_proxy(), asked: false, held: HashSet::new(), fingers: HashMap::new(), times: Vec::new(), work: Vec::new(), card_took: 0.0, recent: Vec::new(), debt: 0.0, pads: gilrs::Gilrs::new().ok(), pointer: (-1e4, -1e4), last: Instant::now(), next: Instant::now(), failed: None }
 }
 
 #[cfg(target_arch = "wasm32")]

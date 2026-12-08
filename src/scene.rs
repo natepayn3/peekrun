@@ -110,7 +110,8 @@ pub enum Zone {
 /// What a finger presses, where there are no keys.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Pad {
-    Stick,
+    Left,
+    Right,
     Jump,
     Bite,
     Pause,
@@ -163,10 +164,8 @@ pub struct Scene {
     pub bare: bool,
     /// A finger has touched it: what is pressed is drawn (see `pads`), and what is said of keys is said of that.
     pub touch: bool,
-    /// Which of them are held now: the stick, (nothing), jump, bite.
+    /// Which of them are held now: left, right, jump, bite.
     pub held: [bool; 4],
-    /// The stick: how far it is pushed, -1 to 1.
-    pub knob: f32,
     /// A test's (?fps): how fast it is drawn, written in the corner.
     pub fps: Option<String>,
 }
@@ -181,7 +180,7 @@ impl Scene {
             chp: Spring::over(0.0, 0.26), sb: Spring::over(1.0, 0.52), bm: Spring::over(1.0, 0.7), easyk: Spring::lively(0.0), xh: Spring::quick(0.0),
             pill: Spring::calm(0.0), t_got: -1.0, t_gold: -1.0, t_power: -1.0, t_boom: -1.0, t_crack: -1.0, t_dhit: -1.0, t_slam: -1.0, t_crumble: -1.0, t_rise: -1.0, t_win: -1.0,
             em: (0..24).map(|i| Emitter::new(i * 7 + 3)).collect(),
-            hot: None, pressed: None, song: String::new(), song_t: 9.0, bare: false, touch: false, held: [false; 4], knob: 0.0, fps: None,
+            hot: None, pressed: None, song: String::new(), song_t: 9.0, bare: false, touch: false, held: [false; 4], fps: None,
         }
     }
 
@@ -362,9 +361,8 @@ impl Scene {
         None
     }
 
-    /// Where what a finger presses is drawn: the middle of the stick (at rest), (the same), of jump, bite, the pause and the sound, and how
-    /// big one pixel of them is. The stick stays where it is: its plate is 60 pixels across, as jump and bite are, and its knob leans 15 either way;
-    /// the two small ones are 28.
+    /// Where what a finger presses is drawn: the middle of left, right, jump, bite, the pause and the sound, and how big one pixel of them
+    /// is. Left and right are side by side under the left thumb, 60 pixels across each, as jump and bite are; the two small ones are 28.
     pub fn pads(&self, w: f32, h: f32, k: &K) -> ([(f32, f32); 6], f32) {
         // (as big as the view's pixels, or where those are small, a phone held upright, a whole number of times as big: a thumb is as wide as it is)
         let dot = k.cs / TILE_PX;
@@ -376,10 +374,11 @@ impl Scene {
         // the small ones: beside the view where there is room, or else under it, or else in its corner, under the fish
         let sy = if k.fx0 >= 36.0 * d { m + 14.0 * d } else if h - (k.fy0 + k.fh) >= 120.0 * d { k.fy0 + k.fh + m + 14.0 * d } else { k.fy0 + 1.45 * k.cs };
         let sx = w - m - 14.0 * d;
-        ([(lx, y), (lx, y), (jx, y), (jx - 68.0 * d, y - 14.0 * d), (sx, sy), (sx - 34.0 * d, sy)], d)
+        ([(lx, y), (lx + 70.0 * d, y), (jx, y), (jx - 68.0 * d, y - 14.0 * d), (sx, sy), (sx - 34.0 * d, sy)], d)
     }
 
-    /// What a finger at (x, y) presses. The stick is the whole left of the page, and jump the whole right of it: a thumb need not look.
+    /// What a finger at (x, y) presses. Left and right are the whole left of the page between them (whichever side of the gap between
+    /// the two it is on), and jump the whole right of it: a thumb need not look, and sliding from one arrow to the other turns her round.
     pub fn pad_at(&self, x: f32, y: f32, w: f32, h: f32, g: &Game) -> Option<Pad> {
         let k = self.k(w, h, g);
         let (at, d) = self.pads(w, h, &k);
@@ -397,7 +396,7 @@ impl Scene {
             return Some(Pad::Bite);
         }
         if x < w * 0.4 {
-            return Some(Pad::Stick);
+            return Some(if x < (at[0].0 + at[1].0) / 2.0 { Pad::Left } else { Pad::Right });
         }
         if x > w * 0.6 {
             return Some(Pad::Jump);
@@ -642,7 +641,7 @@ impl Scene {
             //  the keys (not on the victory cards)
             for r in 0..if won { 0 } else { 4 } {
                 let y = ccy + (1.2 + r as f32 * 0.5) * cs;
-                c.text(pk(r, if touch { ["the stick", "the arrow", "hold it", "the jaws"] } else { ["← →", "Space", "hold it", "X or click"] }), ccx - 0.5 * cs, y, t(12.5 * u, 800, 1.0, k.wtx));
+                c.text(pk(r, if touch { ["the arrows", "the up arrow", "hold it", "the jaws"] } else { ["← →", "Space", "hold it", "X or click"] }), ccx - 0.5 * cs, y, t(12.5 * u, 800, 1.0, k.wtx));
                 c.text(pk(r, ["run", "jump: over a critter, or onto it", "to jump higher", "bite as a shark, or swing a bone"]), ccx - 0.2 * cs, y, t(12.5 * u, 500, 0.0, k.wtx.o(0.82)));
             }
             c.pop();
@@ -673,11 +672,8 @@ impl Scene {
                 c.image(x, y, pw * d, ph * d, [sx / sw, sy / sh, (sx + pw) / sw, (sy + ph) / sh], 1.0);
             };
             if playing {
-                // the stick: its plate, and the knob as far over as the thumb has pushed
-                let (bx, by) = at[0];
-                piece(bx, by, 0.0, 2382.0, 60.0, 60.0);
-                piece(bx + self.knob.clamp(-1.0, 1.0) * 15.0 * d, by, if self.held[0] { 60.0 } else { 0.0 }, 2442.0, 60.0, 60.0);
-                for i in 2..4 {
+                // left, right, jump, and bite when she has something to bite or swing with: each lit while it is held
+                for i in 0..4 {
                     if i < 3 || g.p.shark > 0.0 || g.p.club {
                         piece(at[i].0, at[i].1, i as f32 * 60.0, if self.held[i] { 2442.0 } else { 2382.0 }, 60.0, 60.0);
                     }
