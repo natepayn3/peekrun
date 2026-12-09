@@ -11,7 +11,7 @@
 //!   peekrun                                     the game
 //!   peekrun --shot FILE [--at S] [--size WxH]   a test's: a picture of the game after S seconds, drawn off the screen, with no window and no sound
 //!   peekrun --bench [N]                         a test's: how long N frames take to make ready
-//!   $PEEK_DEMO=0..9|b|e, $PEEK_LAND=0..5        a test's: the game plays itself, in that land (see game.rs)
+//!   $PEEK_DEMO=0..9|b|e|n, $PEEK_LAND=0..5        a test's: the game plays itself, in that land (see game.rs)
 //!   $PEEK_WHO=0|1                               a test's: who runs (1: Akane, as if the dragon had been beaten); nothing of it is kept
 //!
 //! It runs in a browser too (web/build.sh makes the page): the page is its window, what it keeps is the browser's, each song is fetched
@@ -153,7 +153,7 @@ impl Play {
             play.game.nite = if w == 1 { 1.0 } else { 0.0 };
             play.kept = false;
         }
-        if let Some(v) = said("demo").and_then(|v| v.trim().chars().next()).filter(|c| c.is_ascii_digit() || *c == 'b' || *c == 'e') {
+        if let Some(v) = said("demo").and_then(|v| v.trim().chars().next()).filter(|c| c.is_ascii_digit() || *c == 'b' || *c == 'e' || *c == 'n') {
             play.game.demo(v, said("land").and_then(|l| l.trim().parse().ok()));
             play.audio.muted = true;
         }

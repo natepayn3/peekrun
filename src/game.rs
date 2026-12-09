@@ -6,7 +6,10 @@
 //! most). The score is how far she got, plus ten a fish (a golden one counts five) and fifteen a critter landed on. Now and then there is something
 //! to pick up: catnip makes her big for a while (a critter then only makes her small again), a star makes her quicker and flattens every critter
 //! she touches, and (seldom) a shark makes her one, who bites what is in front of her when X is pressed, or the view clicked. None of them saves
-//! her from a pit. (Akane, who can run in Peek's place once the dragon has been beaten, has a sword instead: X slashes at any time, and what is
+//! her from a pit. Further on there are more: a bat that swoops down into her way and up out of it, a spray bottle that stands and squirts
+//! at her, and a burr that rolls, all spikes, which cannot be landed on (bitten, slashed or touched with a star, it goes). And more in the
+//! way: things that fall from above where a mark on the ground says they will, ledges that crumble a moment after she lands on them, and,
+//! in the pits of the cave, the city and the wasteland, a blob of what the pit is full of that leaps out of it again and again. (Akane, who can run in Peek's place once the dragon has been beaten, has a sword instead: X slashes at any time, and what is
 //! right in front of her is gone. There are no stars for her, and where Peek would find a shark she finds a red katana, worn across her back,
 //! and makes her slash reach far. At the dragon no bone lies in the arena: her sword sends its bones back.)
 //!
@@ -82,7 +85,29 @@ pub const SLOTS: usize = 8;
 const FISH_HEART: i32 = 100;
 const MAX_HEARTS: i32 = 6;
 /// The critters: half as wide, as tall, and how fast each walks.
-const KIND: [(f32, f32, f32); 3] = [(0.38, 0.85, 1.3), (0.5, 0.5, 2.9), (0.34, 1.62, 0.0)];
+/// (1 a dust bunny, 2 a robot vacuum, 3 a cucumber that hops; 4 a bat that swoops, 5 a spray bottle that stands and squirts, 6 a burr that
+/// rolls, all spikes: not to be landed on.)
+const KIND: [(f32, f32, f32); 6] = [(0.38, 0.85, 1.3), (0.5, 0.5, 2.9), (0.34, 1.62, 0.0), (0.4, 0.55, 2.3), (0.34, 1.05, 0.0), (0.4, 0.78, 2.0)];
+/// A bat: how high over its ground the middle of its swoop is, and how far up and down from that it goes (at its lowest it is in her way; at
+/// its highest she runs under it).
+const BAT_MID: f32 = 1.75;
+const BAT_AMP: f32 = 1.05;
+/// A spray bottle: how often it squirts, how far off it will squirt at her from, and how its drops fall.
+pub const SQUIRT_S: f32 = 2.6;
+const SQUIRT_FAR: f32 = 9.0;
+const DROP_G: f32 = 18.0;
+/// What falls from above: how far ahead of her it is when it lets go, how long its mark is on the ground before it comes, and how fast it falls.
+const FALL_NEAR: f32 = 7.8;
+pub const FALL_WARN: f32 = 0.6;
+const FALL_V: f32 = 18.0;
+pub const FALL_FROM: f32 = 10.9;
+/// A ledge that crumbles: how long it holds once stood on, and how long until there is one there again.
+pub const CRUMBLE_S: f32 = 0.55;
+pub const CRUMBLE_BACK: f32 = 3.6;
+/// What leaps out of a pit: how long between leaps, how much of that it is in the air, and how high over the pit's rim it comes.
+const LEAP_S: f32 = 2.5;
+const LEAP_UP: f32 = 1.25;
+const LEAP_H: f32 = 2.3;
 pub const LAND_NAMES: [&str; 6] = ["MEADOW", "ICE", "DESERT", "LAVA CAVE", "NEON CITY", "THE BARRENS"];
 
 /// What happened, for whoever draws and sounds it.
@@ -150,6 +175,8 @@ pub enum Snd {
     Crumble,
     Fanfare,
     Grab,
+    Squirt,
+    Thud,
 }
 
 #[derive(Clone, Debug)]
@@ -173,12 +200,14 @@ pub struct Plat {
     pub x: f32,
     pub y: f32,
     pub w: f32,
-    /// 1: one that slides, between a and b.
+    /// 1: one that slides, between a and b. 2: one that crumbles a moment after it is stood on (and is there again a while after).
     pub k: u8,
     pub a: f32,
     pub b: f32,
     spd: f32,
     ph: f32,
+    /// (One that crumbles.) How long since it was first stood on: 0, never; past `CRUMBLE_S` it has fallen, and nothing stands on it.
+    pub t: f32,
 }
 #[derive(Clone, Debug)]
 pub struct Fish {
@@ -189,12 +218,11 @@ pub struct Fish {
 }
 #[derive(Clone, Debug)]
 pub struct Foe {
-    #[allow(dead_code)]
     pub id: u32,
     pub k: u8,
     pub x: f32,
     pub y: f32,
-    base: f32,
+    pub base: f32,
     pub dir: f32,
     lo: f32,
     hi: f32,
@@ -275,7 +303,9 @@ pub struct Item {
     pub y: f32,
     pub k: u8,
 }
-/// On the ground at y: k 1 a pool of lava from x, w wide; 2 a sprinkler at x; 3 a cushion at x; 4 a cactus at x.
+/// On the ground at y: k 1 a pool of lava from x, w wide; 2 a sprinkler at x; 3 a cushion at x; 4 a cactus at x; 5 something that falls
+/// from above onto x when she comes near (a mark on the ground says where, a moment before); 6 something that leaps out of the pit at x,
+/// again and again (y: the pit's rim).
 #[derive(Clone, Debug)]
 pub struct Haz {
     pub id: u32,
@@ -284,6 +314,25 @@ pub struct Haz {
     pub y: f32,
     pub w: f32,
     pub b: u8,
+    /// (What falls.) How long since it let go (under 0: it has not), how high it is now, and how long since it broke on the ground (0: it has not).
+    pub t: f32,
+    pub fy: f32,
+    pub broke: f32,
+}
+
+/// A drop of what a spray bottle squirts, in the air; and where one came down (`age` seconds ago), for whoever draws its splash.
+#[derive(Clone, Debug)]
+pub struct Drop {
+    pub x: f32,
+    pub y: f32,
+    pub vx: f32,
+    pub vy: f32,
+}
+#[derive(Clone, Debug)]
+pub struct Splash {
+    pub x: f32,
+    pub y: f32,
+    pub age: f32,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -297,6 +346,8 @@ pub struct Peek {
     coy: f32,
     buf: f32,
     rising: bool,
+    /// Thrown back by what leaps out of a pit: the fall into that pit costs no second heart.
+    spared: bool,
     pub inv: f32,
     pub big: f32,
     pub star: f32,
@@ -376,6 +427,8 @@ pub struct Game {
     pub foes: Vec<Foe>,
     pub items: Vec<Item>,
     pub haz: Vec<Haz>,
+    pub drops: Vec<Drop>,
+    pub splashes: Vec<Splash>,
     next_item: f32,
     pub clock: f32, // seconds played
     zone: f32,      // how long each land is
@@ -481,6 +534,9 @@ fn approach(v: f32, to: f32, by: f32) -> f32 {
         (v - by).max(to)
     }
 }
+fn pk6(land: u8, v: [f32; 6]) -> f32 {
+    v[(land as usize).min(5)]
+}
 fn fl(x: f32) -> i32 {
     x.floor() as i32
 }
@@ -488,7 +544,7 @@ fn fl(x: f32) -> i32 {
 impl Game {
     pub fn new(seed: u64) -> Game {
         let mut g = Game {
-            state: TITLE, cols: HashMap::new(), ground: vec![], plats: vec![], fish: vec![], foes: vec![], items: vec![], haz: vec![], next_item: 0.0,
+            state: TITLE, cols: HashMap::new(), ground: vec![], plats: vec![], fish: vec![], foes: vec![], items: vec![], haz: vec![], drops: vec![], splashes: vec![], next_item: 0.0,
             clock: 0.0, zone: 750.0, skip: 0, land0: 0, bio: 0, regen: 0.0, gen_x: 0, gen_h: 2, last_pit: true, uid: 0, cam: 0.0, p: Peek::default(),
             hearts: 3, max_hearts: 3, fish_n: 0, stomps: 0, far: START, best: 0, streak: 0, streak_t: 0.0, pop: String::new(), pop_t: 9.0, muted: false,
             demo: false, still: false, easy: false, who: 0, unlocked: false, combo: 0, new_who: false, pad_a: false, pad_x: false, pad_start: false, typed: String::new(), cheat: false, warp: false, nite: 0.0, wind: 0.0, gust: 0.0, gust_in: 3.0, newbest: false,
@@ -567,6 +623,11 @@ impl Game {
         }
     }
 
+    /// The ground under `x`, for a shadow to lie on: none over a pit.
+    pub fn floor(&self, x: f32) -> Option<f32> {
+        self.cols.get(&fl(x)).filter(|h| **h > 0).map(|h| *h as f32)
+    }
+
     /// A fish, unless it would lie on a ledge or in the ground.
     fn add_fish(&mut self, x: f32, y: f32, g: bool) {
         for l in &self.plats {
@@ -624,12 +685,17 @@ impl Game {
 
     fn plat(&mut self, x: f32, y: f32, w: f32) {
         let id = self.next_id();
-        self.plats.push(Plat { id, x, y, w, k: 0, a: 0.0, b: 0.0, spd: 0.0, ph: 0.0 });
+        self.plats.push(Plat { id, x, y, w, k: 0, a: 0.0, b: 0.0, spd: 0.0, ph: 0.0, t: 0.0 });
+    }
+    /// A ledge that crumbles a moment after she lands on it.
+    fn crumbler(&mut self, x: f32, y: f32, w: f32) {
+        let id = self.next_id();
+        self.plats.push(Plat { id, x, y, w, k: 2, a: 0.0, b: 0.0, spd: 0.0, ph: 0.0, t: 0.0 });
     }
     fn slider(&mut self, x: f32, y: f32, w: f32, a: f32, b: f32, spd: f32) {
         let id = self.next_id();
         let ph = self.rng.f() * 6.0;
-        self.plats.push(Plat { id, x, y, w, k: 1, a, b, spd, ph });
+        self.plats.push(Plat { id, x, y, w, k: 1, a, b, spd, ph, t: 0.0 });
     }
     fn foe(&mut self, k: u8, x: f32, h: f32, dir: f32, lo: f32, hi: f32, land: u8) {
         let id = self.next_id();
@@ -637,7 +703,8 @@ impl Game {
         // (the Barrens' are quicker, and every one is the second time round)
         let fast = if land == 5 { 1.3 } else { 1.0 } * if self.lap > 1 { 1.15 } else { 1.0 } * (1.0 + 0.2 * self.moon_at(x));
         let m = self.moon_at(x);
-        let ward = m > 0.12 && self.rng.f() < WARDED * m;
+        // (never a burr: it cannot be jumped on, so a ward on it would leave no way past but over)
+        let ward = m > 0.12 && self.rng.f() < WARDED * m && k != 6;
         self.foes.push(Foe { id, k, x, y: h, base: h, dir, lo, hi, t, land, dead: None, gone: false, caught: false, fast, ward });
     }
 
@@ -653,7 +720,7 @@ impl Game {
     fn hazard(&mut self, k: u8, x: f32, y: f32, w: f32) {
         let id = self.next_id();
         let b = self.biome(x);
-        self.haz.push(Haz { id, k, x, y, w, b });
+        self.haz.push(Haz { id, k, x, y, w, b, t: -1.0, fy: FALL_FROM, broke: 0.0 });
     }
 
     /// One more piece: a pit and the stretch to land on, or a stretch a step up or down with something on it. It gets harder the further she is:
@@ -710,6 +777,18 @@ impl Game {
                 self.add_ground(len, (h + step).clamp(1, 4));
                 return;
             }
+            if wide && !cave && xf > START + 90.0 && self.rng.f() < if land == 1 || waste { 0.5 } else { 0.3 } {
+                // or two ledges that crumble: each holds a moment, long enough to jump on from
+                let w = w as f32;
+                self.crumbler(xf + 0.9, hf, 1.7);
+                self.crumbler(xf + w - 2.9, hf + 0.3, 1.7);
+                self.add_fish(xf + 1.75, hf + 1.2, false);
+                let gold = self.rng.f() < 0.25;
+                self.add_fish(xf + w - 2.05, hf + 1.5, gold);
+                let len = self.rng.i(4, 7);
+                self.add_ground(len, h);
+                return;
+            }
             if wide {
                 let lw = if cave { 1.6 } else { 2.0 };
                 let spd = (1.1 + 0.5 * t) * if cave || city || waste { 1.3 } else { 1.0 };
@@ -726,6 +805,9 @@ impl Game {
                 for i in 0..lw {
                     self.add_fish(lx + 0.5 + i as f32, hf + 2.8, false);
                 }
+            } else if (cave || city || waste) && xf > START + 30.0 && self.rng.f() < if cave { 0.4 } else if city { 0.45 } else { 0.22 } {
+                // something leaps out of the pit, again and again: the jump over it is to be timed
+                self.hazard(6, xf + w as f32 / 2.0, hf, 0.0);
             } else if self.rng.f() < 0.65 {
                 for i in -1..=1 {
                     self.add_fish(xf + w as f32 / 2.0 + i as f32 * 1.4, hf + 2.5 - 0.6 * (i as f32).abs(), false);
@@ -740,7 +822,8 @@ impl Game {
                 let gx = self.add_ground(len, nh) as f32;
                 let lf = len as f32;
                 if len >= 5 && self.rng.f() < (0.6 * more).min(0.9) {
-                    let k = if self.rng.f() < 0.35 { 3 } else { 1 };
+                    let r = self.rng.f();
+                    let k = if r < 0.3 { 3 } else if r < 0.48 { 4 } else if r < 0.62 { 6 } else { 1 };
                     self.foe(k, gx + lf - 1.5, nh as f32, -1.0, gx + lf - 2.6, gx + lf - 0.7, 5);
                 } else if len >= 6 && self.rng.f() < 0.4 {
                     self.hazard(4, gx + (lf / 2.0).floor() + 0.5, nh as f32, 0.0);
@@ -777,6 +860,19 @@ impl Game {
             } else if xf > START + 70.0 && r < 0.45 + 0.25 * t {
                 k = 2;
             }
+            // the newer ones, each from a little further on: a bat (most of all in the cave), a spray bottle, a burr (the desert's and the
+            // wasteland's most of all)
+            let r2 = self.rng.f();
+            let bat = if cave { 0.34 } else if waste { 0.2 } else { 0.13 };
+            let spray = if land == 0 || land == 2 { 0.15 } else { 0.1 };
+            let burr = if land == 2 { 0.2 } else if waste { 0.16 } else { 0.1 };
+            if xf > START + 25.0 && r2 < bat {
+                k = 4;
+            } else if xf > START + 55.0 && r2 < bat + spray {
+                k = 5;
+            } else if xf > START + 90.0 && r2 < bat + spray + burr {
+                k = 6;
+            }
             let mut span = lf;
             // (a long stretch in the Barrens, or the second time round, has two as well)
             if ((city && k == 2) || ((waste || self.lap > 1) && self.rng.f() < 0.5 * more)) && len >= 7 {
@@ -790,8 +886,18 @@ impl Game {
             self.foe(k, ex, hf, -1.0, xf + 0.7, xf + span - 0.7, land);
         }
         let mut r = self.rng.f();
+        // or things that fall from above as she comes: one, two or three of them in a row, a mark on the ground where each will land
+        let falls = !foe && len >= 6 && xf > START + 35.0 && self.rng.f() < pk6(land, [0.1, 0.15, 0.12, 0.26, 0.14, 0.2]) + 0.08 * t;
+        if falls {
+            let n = self.rng.i(1, ((len - 3) / 2).min(3));
+            let from = xf + 2.5 + self.rng.i(0, (len - 4 - 2 * n).max(0)) as f32;
+            for i in 0..n {
+                self.hazard(5, from + i as f32 * 2.0, hf, 0.0);
+            }
+        }
         // or something on the ground in the way: a pool of lava, a sprinkler (two on a long stretch), or a cushion with fish high over it
-        if cave {
+        if falls {
+        } else if cave {
             // the cave: a pool of lava on most stretches, two with a tile and a half between them on a long one
             if !foe && len >= 5 && self.rng.f() < 0.8 {
                 if len >= 7 {
@@ -872,7 +978,12 @@ impl Game {
                     }
                 }
             }
-            self.plat(lx, hf + 2.1, wf);
+            // (some of them crumble: more over the ice, in the cave and in the wasteland)
+            if !upper && xf > START + 60.0 && self.rng.f() < if land == 1 || cave || waste { 0.3 } else { 0.12 } {
+                self.crumbler(lx, hf + 2.1, wf);
+            } else {
+                self.plat(lx, hf + 2.1, wf);
+            }
             let gold = self.rng.f() < 0.14;
             let n = if w >= 4 { 3 } else { 2 };
             let gap = (wf - 1.0) / (n - 1) as f32;
@@ -933,6 +1044,8 @@ impl Game {
         self.foes.clear();
         self.items.clear();
         self.haz.clear();
+        self.drops.clear();
+        self.splashes.clear();
         self.shots.clear();
         self.pools.clear();
         self.regen = 0.0;
@@ -1371,9 +1484,16 @@ impl Game {
                 ahead = true;
             }
             for e in &self.foes {
-                if e.dead.is_none() && e.x > px && e.x - px < 1.9 && (e.y - py).abs() < 2.0 {
+                // (a bat that is high enough is run under)
+                if e.dead.is_none() && e.x > px && e.x - px < 1.9 && (e.y - py).abs() < if e.k == 4 { 1.45 } else { 2.0 } {
                     ahead = true;
                 }
+            }
+            // (it waits for what is falling ahead of it, and for what is leaping out of the pit in front of it)
+            let wait = self.haz.iter().any(|z| z.k == 5 && z.t >= 0.0 && z.broke == 0.0 && z.x - px > 0.5 && z.x - px < 2.6)
+                || (self.p.on && self.haz.iter().any(|z| z.k == 6 && z.x - px > 0.0 && z.x - px < 4.2 && Game::squirt_free(self.clock, z.id)));
+            if wait {
+                return (0.0, false);
             }
             for z in &self.haz {
                 if z.k == 1 && z.x - px < 0.7 && z.x + z.w > px {
@@ -1429,7 +1549,8 @@ impl Game {
 
     /// A fall into a pit: a heart, and back to the last ground she stood on.
     fn fell(&mut self) {
-        if !self.lose_heart() {
+        // (thrown into the pit by what leapt out of it: that cost a heart already)
+        if !std::mem::take(&mut self.p.spared) && !self.lose_heart() {
             return;
         }
         let p = &mut self.p;
@@ -1441,8 +1562,25 @@ impl Game {
     }
 
     /// The ledges that slide go on, and carry her if she stands on one.
-    fn slide(&mut self) {
+    fn slide(&mut self, dt: f32) {
         let clock = self.clock;
+        // (and the ones that crumble: stood on, one holds a moment, falls, and is there again a while after)
+        let mut gave = false;
+        for l in self.plats.iter_mut().filter(|l| l.k == 2) {
+            if l.t > 0.0 {
+                let was = l.t;
+                l.t += dt;
+                gave |= was < CRUMBLE_S && l.t >= CRUMBLE_S;
+                if l.t > CRUMBLE_BACK {
+                    l.t = 0.0;
+                }
+            } else if self.p.ride == Some(l.id) && self.p.on {
+                l.t = 0.0001;
+            }
+        }
+        if gave {
+            self.snd(Snd::Crack);
+        }
         for l in self.plats.iter_mut().filter(|l| l.k == 1) {
             let nx = l.a + (l.b - l.a - l.w) * (0.5 - 0.5 * (clock * l.spd + l.ph).cos());
             if self.p.ride == Some(l.id) && self.p.on {
@@ -1456,6 +1594,112 @@ impl Game {
     pub fn spout(clock: f32, id: u32) -> f32 {
         let ph = (clock + id as f32 * 0.37).rem_euclid(3.0);
         (ph / 0.15).clamp(0.0, 1.0) * ((1.3 - ph) / 0.15).clamp(0.0, 1.0)
+    }
+
+    /// How high what leaps out of a pit is now (its foot), the pit's rim at `rim`; nothing while it is under.
+    pub fn leap(clock: f32, id: u32, rim: f32) -> Option<f32> {
+        let u = (clock + id as f32 * 0.37).rem_euclid(LEAP_S) / LEAP_UP;
+        (u < 1.0).then(|| -1.2 + (rim + LEAP_H + 1.2) * 4.0 * u * (1.0 - u))
+    }
+    /// (The demo's: whether what leaps is out, or about to be: no time to jump its pit.)
+    fn squirt_free(clock: f32, id: u32) -> bool {
+        let ph = (clock + id as f32 * 0.37).rem_euclid(LEAP_S);
+        ph < LEAP_UP * 0.8 || ph > LEAP_S - 0.5
+    }
+    /// And whether it is on its way down.
+    pub fn leap_falls(clock: f32, id: u32) -> bool {
+        (clock + id as f32 * 0.37).rem_euclid(LEAP_S) / LEAP_UP > 0.5
+    }
+    /// How far through its wait a spray bottle is, in seconds: it squirts as this comes round to 0 (and squeezes just before).
+    pub fn squirt(clock: f32, id: u32) -> f32 {
+        (clock + id as f32 * 0.61).rem_euclid(SQUIRT_S)
+    }
+
+    /// What falls from above: it lets go when she is near, its mark is on the ground a moment, it comes down, and breaks there (or on her).
+    fn falls_step(&mut self, dt: f32) {
+        let (hw, ph) = self.size();
+        let cam = self.cam;
+        let mut broke = None;
+        for i in 0..self.haz.len() {
+            let p = &self.p;
+            let (px, py) = (p.x, p.y);
+            let z = &mut self.haz[i];
+            if z.k != 5 {
+                continue;
+            }
+            if z.broke > 0.0 {
+                z.broke += dt;
+                continue;
+            }
+            if z.t < 0.0 {
+                if z.x - px < FALL_NEAR && z.x < cam + VW + 1.0 {
+                    z.t = 0.0;
+                }
+                continue;
+            }
+            z.t += dt;
+            if z.t < FALL_WARN {
+                continue;
+            }
+            z.fy -= FALL_V * dt;
+            let (zx, on_her) = (z.x, (px - z.x).abs() < hw + 0.32 && z.fy < py + ph && z.fy + 1.0 > py);
+            if on_her || z.fy <= z.y {
+                z.fy = z.fy.max(z.y);
+                z.broke = 0.0001;
+                broke = Some((zx, z.fy));
+                if on_her && !self.hit(zx) {
+                    return;
+                }
+            }
+        }
+        if let Some((x, y)) = broke {
+            self.hx = x;
+            self.hy = y + 0.3;
+            self.snd(Snd::Thud);
+        }
+        self.haz.retain(|z| z.k != 5 || z.broke < 0.7);
+    }
+
+    /// The spray bottles squirt at her, and their drops fall: one that lands on her costs what a critter does.
+    fn drops_step(&mut self, dt: f32) {
+        let (hw, ph) = self.size();
+        let (px, py, cam, clock) = (self.p.x, self.p.y, self.cam, self.clock);
+        let mut squirted = false;
+        for e in self.foes.iter().filter(|e| e.k == 5 && e.dead.is_none()) {
+            let dx = px - e.x;
+            if Game::squirt(clock, e.id) < dt && dx.abs() < SQUIRT_FAR && dx.abs() > 0.9 && e.x < cam + VW && e.x > cam {
+                // (aimed at where she is: it is in the air four fifths of a second, so one who keeps moving is missed)
+                let vy = 7.2 + ((py - e.y) * 1.2).clamp(-2.0, 3.0);
+                self.drops.push(Drop { x: e.x + dx.signum() * 0.35, y: e.y + 0.9, vx: (dx / 0.8).clamp(-10.0, 10.0), vy });
+                squirted = true;
+            }
+        }
+        if squirted {
+            self.snd(Snd::Squirt);
+        }
+        let mut i = self.drops.len();
+        while i > 0 {
+            i -= 1;
+            let d = &mut self.drops[i];
+            d.vy -= DROP_G * dt;
+            d.x += d.vx * dt;
+            d.y += d.vy * dt;
+            let (dx, dy) = (d.x, d.y);
+            if (dx - px).abs() < hw + 0.12 && dy > py - 0.1 && dy < py + ph {
+                self.drops.remove(i);
+                self.splashes.push(Splash { x: dx, y: dy, age: 0.0 });
+                if !self.hit(dx) {
+                    return;
+                }
+            } else if dy <= self.top(fl(dx)) || dy < -2.0 {
+                self.drops.remove(i);
+                self.splashes.push(Splash { x: dx, y: dy.max(self.top(fl(dx))), age: 0.0 });
+            }
+        }
+        for s in self.splashes.iter_mut() {
+            s.age += dt;
+        }
+        self.splashes.retain(|s| s.age < 0.4 && s.y > -1.0);
     }
 
     /// What is on the ground: lava stepped in and a sprinkler's jet hurt; a cushion throws her up.
@@ -1484,6 +1728,16 @@ impl Game {
                 if (p.x - z.x).abs() < hw + 0.2 && p.y < z.y + 1.25 && p.y + ph > z.y && !self.hit(z.x) {
                     return;
                 }
+            } else if z.k == 6 {
+                if let Some(y) = Game::leap(self.clock, z.id, z.y) {
+                    if (p.x - z.x).abs() < hw + 0.3 && p.y < y + 0.7 && p.y + ph > y && p.inv <= 0.0 && p.star <= 0.0 {
+                        if !self.hit(z.x) {
+                            return;
+                        }
+                        self.p.spared = true;
+                    }
+                }
+            } else if z.k == 5 {
             } else if on_it && (p.x - z.x).abs() < 0.55 + hw * 0.5 {
                 let p = &mut self.p;
                 p.vy = 21.0;
@@ -1583,7 +1837,7 @@ impl Game {
             if on_ground {
                 ny = floor_y;
             }
-            for l in &self.plats {
+            for l in self.plats.iter().filter(|l| l.k != 2 || l.t < CRUMBLE_S) {
                 if nx + hw > l.x && nx - hw < l.x + l.w && py >= l.y - 0.001 && ny <= l.y {
                     ny = l.y;
                     on_ground = false;
@@ -1600,6 +1854,7 @@ impl Game {
                 }
             }
             if self.p.on {
+                self.p.spared = false;
                 self.p.vy = 0.0;
                 if !was_on && fell_at < -9.0 {
                     self.emit(Ev::Land);
@@ -1630,7 +1885,7 @@ impl Game {
             let cam = self.cam;
             let p = self.p.clone();
             let e = &mut self.foes[i];
-            let (khw, kh, kv) = KIND[(e.k as usize - 1).min(2)];
+            let (khw, kh, kv) = KIND[(e.k as usize - 1).min(5)];
             if let Some(d) = e.dead.as_mut() {
                 *d += dt;
                 if *d > 0.5 {
@@ -1646,7 +1901,15 @@ impl Game {
                 e.t += dt * e.fast;
                 e.y = e.base + (e.t * 2.4).sin().abs() * 2.2;
                 e.dir = (e.t * 2.4).cos().abs();
+            } else if e.k == 5 {
+                // (a spray bottle stands where it is, and turns to her)
+                e.dir = if p.x < e.x { -1.0 } else { 1.0 };
             } else {
+                if e.k == 4 {
+                    // (a bat swoops: down into her way and up out of it, as it goes back and forth)
+                    e.t += dt * e.fast;
+                    e.y = e.base + BAT_MID + BAT_AMP * (e.t * 1.5).sin();
+                }
                 e.x += e.dir * kv * dt;
                 if e.x < e.lo {
                     e.x = e.lo;
@@ -1700,7 +1963,7 @@ impl Game {
                     self.sy = ey + 0.2;
                     self.emit(Ev::Stomp);
                     self.snd(Snd::Stomp);
-                } else if p.vy < -0.5 && p.prev_y >= ey + kh * 0.45 {
+                } else if e.k != 6 && p.vy < -0.5 && p.prev_y >= ey + kh * 0.45 {
                     // landed on it: it goes flat, and she bounces (higher with jump held)
                     e.dead = Some(0.0);
                     let high = self.demo || high || self.pad_a;
@@ -2117,7 +2380,8 @@ impl Game {
                     1 => {
                         self.p.big = BIG_S;
                         self.snd(Snd::Power);
-                        self.shout("CATNIP!");
+                        // (Akane: not catnip but an oni's mask; it does the same)
+                        self.shout(if self.who == 1 { "ONI MASK!" } else { "CATNIP!" });
                     }
                     2 => {
                         self.p.star = STAR_S;
@@ -2204,7 +2468,7 @@ impl Game {
         while left > 0.0 && self.state == PLAY {
             let s = left.min(1.0 / 120.0);
             self.clock += s;
-            self.slide();
+            self.slide(s);
             self.step(s, dir, jump);
             if self.state == PLAY {
                 self.foes_step(s, h.high);
@@ -2237,6 +2501,14 @@ impl Game {
         p.grab = (p.grab - dt).max(0.0);
         self.streak_t = (self.streak_t - dt).max(0.0);
         self.ground_things();
+        if self.state != PLAY {
+            return;
+        }
+        self.falls_step(dt);
+        if self.state != PLAY {
+            return;
+        }
+        self.drops_step(dt);
         if self.state != PLAY {
             return;
         }
@@ -2344,7 +2616,7 @@ impl Game {
 
     /// A test's: the game plays itself ($PEEK_DEMO). 2: with catnip and a star just ahead; 3: with the lands 70 m long; 4: standing still among
     /// the things in the way; 5: a shark and two critters just ahead; 6, 7, 8, 9, 0: starting in the ice, the desert, the cave, the city, the
-    /// wasteland; b: just before the Bone Dragon; e: the same, the second time round and the dragon nearly beaten (to see the end). With
+    /// wasteland; n: standing still among the newer critters and things in the way; b: just before the Bone Dragon; e: the same, the second time round and the dragon nearly beaten (to see the end). With
     /// $PEEK_LAND=0..5, any of them in that land.
     pub fn demo(&mut self, v: char, land: Option<i32>) {
         if v == 'b' || v == 'e' {
@@ -2378,12 +2650,26 @@ impl Game {
         if v == '4' {
             self.still = true;
             let b = self.bio;
-            let z = |id, k, x, w| Haz { id, k, x: START + x, y: 2.0, w, b };
+            let z = |id, k, x, w| Haz { id, k, x: START + x, y: 2.0, w, b, t: -1.0, fy: FALL_FROM, broke: 0.0 };
             self.haz = vec![z(901, 1, 1.5, 2.2), z(902, 2, 5.5, 0.0), z(903, 3, 8.0, 0.0), z(904, 4, 10.5, 0.0), z(905, 2, 12.5, 0.0)];
             let g = &mut self.ground[0];
             g.lx = START + 1.5 - g.x as f32;
             g.lw = 2.2;
             g.deco = false;
+        }
+        if v == 'n' {
+            // (the newer things, all in sight at once, and she stands still among them)
+            self.still = true;
+            let land = self.bio;
+            for (k, x) in [(4u8, 3.0), (5, 6.0), (6, 9.5)] {
+                let ex = START + x;
+                self.foe(k, ex, 2.0, -1.0, ex - 1.0, ex + 1.0, land);
+            }
+            self.hazard(5, START + 1.6, 2.0, 0.0);
+            self.hazard(5, START + 11.5, 2.0, 0.0);
+            self.hazard(6, START + 7.8, 2.0, 0.0);
+            self.crumbler(START + 3.0, 5.2, 3.0);
+            self.plats.last_mut().unwrap().t = 0.3;
         }
         if v == 'e' {
             self.lap = 2;
@@ -2471,6 +2757,107 @@ mod tests {
         }
         g.swing();
         assert_eq!(g.p.swing, 0.0, "and then she can again");
+    }
+
+    /// A run with nothing in it but what a test puts there.
+    fn bare() -> Game {
+        let mut g = Game::new(7);
+        g.key_down("Return");
+        assert_eq!(g.state, PLAY);
+        g.foes.clear();
+        g.haz.clear();
+        g.plats.clear();
+        g
+    }
+    fn run(g: &mut Game, frames: usize) {
+        for _ in 0..frames {
+            g.frame(1.0 / 60.0, &Hands::default());
+        }
+    }
+
+    #[test]
+    fn what_falls_from_above_costs_a_heart_under_it_and_nothing_beside_it() {
+        let mut g = bare();
+        let x = g.p.x;
+        g.hazard(5, x, 2.0, 0.0);
+        run(&mut g, 120);
+        assert_eq!(g.hearts, 2, "she stood under it");
+        assert!(g.haz.is_empty(), "and it is gone");
+        let mut g = bare();
+        let x = g.p.x;
+        g.hazard(5, x + 2.0, 2.0, 0.0);
+        run(&mut g, 120);
+        assert_eq!(g.hearts, 3, "she stood beside it");
+        assert!(g.haz.is_empty());
+    }
+
+    #[test]
+    fn a_ledge_that_crumbles_holds_a_moment_then_drops_her_and_comes_back() {
+        let mut g = bare();
+        let x = g.p.x;
+        g.crumbler(x - 1.0, 4.0, 2.0);
+        g.p.y = 4.5;
+        g.p.on = false;
+        run(&mut g, 20);
+        assert_eq!(g.p.y, 4.0, "it holds her");
+        run(&mut g, 60);
+        assert_eq!(g.p.y, 2.0, "then it does not");
+        assert!(g.plats[0].t >= CRUMBLE_S);
+        run(&mut g, 240);
+        assert_eq!(g.plats[0].t, 0.0, "and it is there again");
+    }
+
+    #[test]
+    fn a_burr_cannot_be_landed_on_as_a_dust_bunny_can() {
+        for (k, hearts) in [(6u8, 2), (1, 3)] {
+            let mut g = bare();
+            let x = g.p.x;
+            g.foe(k, x, 2.0, 1.0, x, x, 0);
+            g.p.y = 4.0;
+            g.p.on = false;
+            run(&mut g, 30);
+            assert_eq!(g.hearts, hearts, "kind {k}");
+        }
+    }
+
+    #[test]
+    fn a_spray_bottle_squirts_at_her_and_its_drop_hurts_one_who_stands_still() {
+        let mut g = bare();
+        let x = g.p.x;
+        g.foe(5, x + 5.0, 2.0, -1.0, x + 5.0, x + 5.0, 0);
+        run(&mut g, 60 * 5);
+        assert!(g.hearts < 3, "she stood where it aimed");
+    }
+
+    #[test]
+    fn every_land_can_be_made_a_long_way_with_all_that_is_new_in_it() {
+        let (mut bats, mut sprays, mut burrs, mut falls, mut leaps, mut crumbles) = (0, 0, 0, 0, 0, 0);
+        for seed in 1..40 {
+            let mut g = Game::new(seed);
+            g.who = (seed % 2) as u8;
+            g.key_down("Return");
+            // (she is carried along, and nothing can hurt her: only the making of the level is tried)
+            for _ in 0..2500 {
+                if g.fighting().is_some() {
+                    break;
+                }
+                g.p.inv = 9.0;
+                g.p.x += 2.0;
+                g.p.y = 8.0;
+                g.p.vy = 0.0;
+                g.cam = g.p.x - 6.0;
+                g.extend();
+                bats += g.foes.iter().filter(|e| e.k == 4).count();
+                sprays += g.foes.iter().filter(|e| e.k == 5).count();
+                burrs += g.foes.iter().filter(|e| e.k == 6).count();
+                assert!(!g.foes.iter().any(|e| e.k == 6 && e.ward), "a burr is never warded");
+                falls += g.haz.iter().filter(|z| z.k == 5).count();
+                leaps += g.haz.iter().filter(|z| z.k == 6).count();
+                crumbles += g.plats.iter().filter(|l| l.k == 2).count();
+                g.forget();
+            }
+        }
+        assert!(bats > 0 && sprays > 0 && burrs > 0 && falls > 0 && leaps > 0 && crumbles > 0, "{bats} {sprays} {burrs} {falls} {leaps} {crumbles}");
     }
 
     #[test]

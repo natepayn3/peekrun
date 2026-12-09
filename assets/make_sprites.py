@@ -1262,7 +1262,305 @@ def cucumber(land, step):
     return edged(im, shade(cd_, -0.5))
 
 
-#  What is picked up, each in its bubble: catnip, a star, a shark. Two pictures of each (what is in the bubble rocks).
+#  The newer critters, as the others are: a row for each land, two pictures of it going and one of it flat.
+BAT = (40, 30)
+SPRAY = (30, 46)
+BURR = (38, 38)
+BAT_C = [("#6b5a8e", "#473a66"), ("#dfeaf6", "#a9bfd8"), ("#b98f5e", "#8a673e"), ("#4a2f2f", "#2a1818"), ("#2c1f5c", "#1a1038"), ("#e9dfc6", "#a8997c")]
+WING_C = ["#8a6fb0", "#bcd3ea", "#d8a86a", "#ff7a2a", "#ff2bd6", "#cfc4a8"]
+SPRAY_C = [("#5ab8f0", "#e8f6ff"), ("#9fe0ff", "#ffffff"), ("#f0c060", "#fff3d0"), ("#ff7a2a", "#ffe0b0"), ("#35e8ff", "#f0d8ff"), ("#a6d63a", "#e9dfc6")]   # what is in it, its bottle
+BURR_C = [("#7a9a3a", "#4f6a22", "#c9e07a"), ("#bfe0f5", "#7fb0d4", "#ffffff"), ("#b88a4a", "#7a5a2c", "#e9cf9a"), ("#4a3030", "#2a1818", "#ff7a2a"), ("#3a2466", "#1f123f", "#35e8ff"), ("#e9dfc6", "#a8997c", "#ffffff")]
+
+
+def bat(land, step):
+    """A bat: a round furred body, two big ears, wings up (0) or down (1), a scowl with two fangs. In the wasteland it is its own bones."""
+    im = Image.new("RGBA", BAT, (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    bc, bd = BAT_C[land]
+    wc = WING_C[land]
+    bones = land == 5
+    cx, cy = 20, 15 + step
+    for side in (-1, 1):
+        sh = cx + side * 6
+        if step == 0:
+            tip, el, lo = (cx + side * 19, 2), (cx + side * 13, 5), (cx + side * 17, 15)
+        else:
+            tip, el, lo = (cx + side * 18, 25), (cx + side * 14, 14), (cx + side * 11, 24)
+        #  the skin of the wing, scalloped along its edge, and the bones of it over that
+        mid = ((tip[0] + lo[0]) / 2 - side * 2, (tip[1] + lo[1]) / 2 - (3 if step == 0 else -1))
+        if not bones:
+            d.polygon([(sh, cy - 3), el, tip, mid, lo, (sh, cy + 5)], fill=rgb(wc))
+            d.polygon([(sh, cy + 1), mid, lo, (sh, cy + 5)], fill=rgb(shade(wc, -0.25)))
+        d.line([(sh, cy - 3), el, tip], fill=rgb(bd), width=2)
+        d.line([el, lo], fill=rgb(bd))
+        d.line([el, mid], fill=rgb(bd))
+        #  an ear
+        d.polygon([(cx + side * 3, cy - 6), (cx + side * 8, cy - 14), (cx + side * 9, cy - 4)], fill=rgb(bd))
+        if not bones:
+            d.polygon([(cx + side * 5, cy - 7), (cx + side * 7, cy - 11), (cx + side * 8, cy - 6)], fill=rgb("#ff9bb3"))
+    d.ellipse([cx - 8, cy - 8, cx + 8, cy + 8], fill=rgb(bc))
+    d.ellipse([cx - 6, cy - 7, cx, cy - 3], fill=rgb(shade(bc, 0.3)))
+    d.chord([cx - 8, cy - 8, cx + 8, cy + 8], 20, 160, fill=rgb(shade(bc, -0.15)))
+    for side in (-1, 1):
+        ex = cx + side * 4
+        if bones:
+            d.ellipse([ex - 2, cy - 3, ex + 2, cy + 2], fill=rgb(SOCKET))
+            d.point([(ex, cy)], fill=rgb("#ff5a3a"))
+        else:
+            d.rectangle([ex - 2, cy - 2, ex + 1, cy + 1], fill=rgb("white"))
+            d.rectangle([ex - (1 if side > 0 else 0), cy - 1, ex + (0 if side > 0 else 1), cy + 1], fill=rgb("#ff4d5e" if land in (3, 4) else INK))
+            d.line([(ex + side * 3, cy - 5), (ex - side * 2, cy - 3)], fill=rgb(INK))
+        #  a foot
+        d.line([(cx + side * 3, cy + 8), (cx + side * 3, cy + 10)], fill=rgb(bd))
+    d.line([(cx - 3, cy + 4), (cx + 3, cy + 4)], fill=rgb(SOCKET if bones else INK))
+    d.point([(cx - 2, cy + 5), (cx + 2, cy + 5)], fill=rgb("white"))
+    if land == 1:
+        d.line([(cx - 4, cy - 8), (cx + 4, cy - 8)], fill=rgb("white"))
+    out = edged(im, shade(bd, -0.55))
+    if land == 4:
+        ImageDraw.Draw(out).point([(cx - 19, 2 if step == 0 else 25), (cx + 19, 2 if step == 0 else 25)], fill=rgb(LIT[4]))
+    return out
+
+
+def spray(land, step):
+    """A spray bottle, facing right: a clear bottle with something in it that slops, a label with a scowl, a neck, and a head with a nozzle
+    and a trigger. `step` 1: squeezing (its head down, its trigger in, a bead at its nozzle)."""
+    im = Image.new("RGBA", SPRAY, (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    liq, glass = SPRAY_C[land]
+    bones = land == 5
+    cx = 14
+    dn = 2 * step
+    #  two small feet
+    for fx in (cx - 5, cx + 5):
+        d.ellipse([fx - 3, 42, fx + 3, 45], fill=rgb(INK))
+    #  the bottle, and what is in it (higher on one side: it slops)
+    d.rounded_rectangle([cx - 9, 18 + dn, cx + 9, 43], 5, fill=rgb(glass))
+    d.polygon([(cx - 8, 26 + dn + 2 * step), (cx + 8, 28 + dn - 2 * step), (cx + 8, 40), (cx + 5, 42), (cx - 5, 42), (cx - 8, 40)], fill=rgb(liq))
+    d.line([(cx - 8, 26 + dn + 2 * step), (cx + 8, 28 + dn - 2 * step)], fill=rgb(shade(liq, 0.45)))
+    d.line([(cx - 7, 21 + dn), (cx - 7, 38)], fill=rgb("white"))
+    d.line([(cx + 7, 30), (cx + 7, 40)], fill=rgb(shade(liq, -0.3)))
+    #  its face, on the label
+    for side in (-1, 1):
+        ex = cx + 1 + side * 4
+        if bones:
+            d.ellipse([ex - 2, 30, ex + 2, 35], fill=rgb(SOCKET))
+            d.point([(ex, 33)], fill=rgb("#ff5a3a"))
+        else:
+            d.rectangle([ex - 2, 31, ex + 1, 34], fill=rgb("white"))
+            d.rectangle([ex, 32, ex + 1, 34], fill=rgb(INK))
+            d.line([(ex + side * 3, 28), (ex - side * 2, 30)], fill=rgb(INK))
+    d.line([(cx - 2, 38), (cx + 1, 37), (cx + 4, 38)], fill=rgb(SOCKET if bones else INK))
+    #  its neck and its head: the nozzle out to the right, the trigger under it
+    hc = "#ff5a6a" if land not in (4, 5) else ("#ff2bd6" if land == 4 else "#b8ab8e")
+    d.rectangle([cx - 4, 13 + dn, cx + 4, 18 + dn], fill=rgb(shade(hc, -0.3)))
+    d.rounded_rectangle([cx - 7, 4 + dn, cx + 9, 13 + dn], 3, fill=rgb(hc))
+    d.line([(cx - 5, 6 + dn), (cx + 5, 6 + dn)], fill=rgb(shade(hc, 0.4)))
+    d.rectangle([cx + 9, 6 + dn, cx + 13, 10 + dn], fill=rgb(shade(hc, -0.25)))
+    d.rectangle([cx + 13, 7 + dn, cx + 14, 9 + dn], fill=rgb("#fff2a0"))
+    d.polygon([(cx + 6, 13 + dn), (cx + (7 if step else 11), 20 + dn), (cx + (5 if step else 9), 21 + dn), (cx + 3, 13 + dn)], fill=rgb(shade(hc, -0.25)))
+    if step:
+        d.ellipse([cx + 13, 6 + dn, cx + 15, 10 + dn], fill=rgb(liq))
+    if land == 1:
+        d.line([(cx - 6, 3 + dn), (cx + 8, 3 + dn)], fill=rgb("white"), width=2)
+    return edged(im, shade(liq, -0.65))
+
+
+def burr(land, step):
+    """A burr: a ball that is all spikes, rolling (the spikes of `step` 1 are half a spike on from those of 0), with a scowl that stays upright."""
+    im = Image.new("RGBA", BURR, (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    bc, bd, tip = BURR_C[land]
+    bones = land == 5
+    cx, cy = 18.5, 19.5
+    n = 10
+    for i in range(n):
+        a = math.radians(i * 360 / n + step * 18 - 90)
+        b1, b2 = a - 0.3, a + 0.3
+        d.polygon([(cx + 11 * math.cos(b1), cy + 11 * math.sin(b1)), (cx + 18 * math.cos(a), cy + 18 * math.sin(a)), (cx + 11 * math.cos(b2), cy + 11 * math.sin(b2))], fill=rgb(bd))
+        d.line([(cx + 13 * math.cos(a), cy + 13 * math.sin(a)), (cx + 17.5 * math.cos(a), cy + 17.5 * math.sin(a))], fill=rgb(tip))
+    d.ellipse([cx - 12, cy - 12, cx + 12, cy + 12], fill=rgb(bc))
+    d.chord([cx - 12, cy - 12, cx + 12, cy + 12], 10, 170, fill=rgb(shade(bc, -0.2)))
+    d.ellipse([cx - 9, cy - 10, cx - 2, cy - 5], fill=rgb(shade(bc, 0.3)))
+    #  short spikes on its face, too
+    for i in range(5):
+        a = math.radians(i * 72 + step * 36 + 20)
+        x, y = cx + 8 * math.cos(a), cy + 8 * math.sin(a)
+        d.line([(x, y), (x + 2 * math.cos(a), y + 2 * math.sin(a))], fill=rgb(bd))
+    for side in (-1, 1):
+        ex = round(cx) + side * 5
+        ey = round(cy) - 1
+        if bones:
+            d.ellipse([ex - 3, ey - 3, ex + 3, ey + 3], fill=rgb(SOCKET))
+            d.point([(ex, ey)], fill=rgb("#ff5a3a"))
+        else:
+            d.ellipse([ex - 3, ey - 3, ex + 3, ey + 3], fill=rgb("white"))
+            d.rectangle([ex - 1, ey - 1, ex + 1, ey + 1], fill=rgb("#ff4d5e" if land in (3, 4) else INK))
+            d.line([(ex + side * 4, ey - 6), (ex - side * 3, ey - 3)], fill=rgb(INK), width=2)
+    d.line([(cx - 4, cy + 7), (cx - 2, cy + 5), (cx + 3, cy + 5), (cx + 5, cy + 7)], fill=rgb(SOCKET if bones else INK))
+    d.point([(cx - 2, cy + 6), (cx + 3, cy + 6)], fill=rgb("white"))
+    if land == 1:
+        d.chord([cx - 10, cy - 13, cx + 10, cy - 4], 180, 360, fill=rgb("white"))
+    return edged(im, shade(bd, -0.6))
+
+
+#  What falls from above, a picture for each land: a pine cone, an icicle, a rock, a stalactite, a lit sign torn off its wall, a rib.
+FALLER = (26, 44)
+
+
+def faller(land):
+    im = Image.new("RGBA", FALLER, (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    cx = 13
+    if land == 0:
+        #  a pine cone, point down: rows of scales
+        d.line([(cx, 4), (cx, 9)], fill=rgb("#5a3a1c"), width=2)
+        for row in range(6):
+            y = 10 + row * 5
+            half = (9, 11, 10, 8, 6, 3)[row]
+            d.ellipse([cx - half, y - 3, cx + half, y + 5], fill=rgb("#8a5a2c"))
+            for x in range(cx - half + 2, cx + half, 5):
+                d.arc([x - 3, y - 1, x + 3, y + 5], 0, 180, fill=rgb("#c98a4a"))
+        return edged(im, "#3a2410")
+    if land == 2:
+        #  a rock, sandstone
+        d.polygon([(4, 16), (10, 7), (19, 9), (23, 18), (22, 30), (15, 37), (6, 33), (3, 24)], fill=rgb("#c98a52"))
+        d.polygon([(4, 16), (10, 7), (19, 9), (14, 15)], fill=rgb("#e9b27a"))
+        d.polygon([(22, 30), (15, 37), (6, 33), (13, 27)], fill=rgb("#9a6238"))
+        d.line([(9, 19), (13, 23), (11, 28)], fill=rgb("#7a4a26"))
+        return edged(im, "#4a2a14")
+    if land == 4:
+        #  a sign off a wall: a dark box, a lit tube round it, a spark at a torn wire
+        d.line([(8, 2), (9, 8)], fill=rgb("#8a93a3"))
+        d.line([(18, 3), (17, 8)], fill=rgb("#8a93a3"))
+        d.rounded_rectangle([3, 8, 22, 38], 3, fill=rgb("#1a1630"))
+        d.rounded_rectangle([5, 10, 20, 36], 2, outline=rgb("#ff2bd6"))
+        for y, wd in ((15, 9), (20, 6), (25, 10), (30, 5)):
+            d.line([(8, y), (8 + wd, y)], fill=rgb("#35e8ff"))
+        d.point([(7, 1), (10, 3), (19, 1)], fill=rgb("#fff2a0"))
+        return edged(im, "#0c0a1a")
+    #  a spike, point down: ice, hot rock, or a rib of bone
+    base, lit, dark, line = {1: ("#bfe6ff", "#ffffff", "#7fb6e0", "#3a6a9a"), 3: ("#5a4048", "#8a6a70", "#2f1f26", "#170d12"), 5: ("#e9dfc6", "#fffaf0", "#a8997c", "#4a3f30")}[land]
+    d.polygon([(4, 3), (22, 3), (19, 18), (cx + 1, 42), (cx - 1, 42), (7, 18)], fill=rgb(base))
+    d.polygon([(4, 3), (9, 3), (10, 18), (cx - 1, 42), (7, 18)], fill=rgb(lit))
+    d.polygon([(18, 3), (22, 3), (19, 18), (cx + 1, 42), (16, 20)], fill=rgb(dark))
+    if land == 3:
+        d.line([(12, 8), (14, 16), (12, 24), (13, 34)], fill=rgb("#ff7a2a"))
+        d.point([(13, 41), (13, 42)], fill=rgb("#ffd84a"))
+    if land == 5:
+        for y in (10, 18, 26):
+            d.line([(9, y), (17, y + 1)], fill=rgb(dark))
+    if land == 1:
+        d.point([(9, 8), (10, 14)], fill=rgb("white"))
+    return edged(im, line)
+
+
+#  What leaps out of a pit: a blob of what the pit is full of (lava; in the city what is lit; in the wasteland what is green), its point
+#  behind it. Two pictures of it going up, two coming down.
+LEAPER = (26, 34)
+
+
+def leaper(col, step, down):
+    im = Image.new("RGBA", LEAPER, (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    cx = 13
+    hot = shade(col, 0.6)
+    wob = (0, 1)[step]
+    #  (its point is behind it: under it on the way up, over it on the way down; its face stays the right way up)
+    d.ellipse([cx - 10 + wob, 3, cx + 10 - wob, 22 + wob], fill=rgb(col))
+    d.polygon([(cx - 8 + wob, 16), (cx + (2 if step else -2), 33), (cx + 8 - wob, 16)], fill=rgb(col))
+    d.point([(cx + (5 if step else -6), 27), (cx + (-4 if step else 4), 31)], fill=rgb(hot))
+    if down:
+        im = im.transpose(Image.FLIP_TOP_BOTTOM)
+        d = ImageDraw.Draw(im)
+    top = 11 if down else 3
+    d.ellipse([cx - 7, top + 2, cx + 5, top + 13], fill=rgb(hot))
+    d.ellipse([cx - 5, top + 3, cx, top + 7], fill=rgb("white"))
+    for side in (-1, 1):
+        ex = cx + side * 4
+        d.rectangle([ex - 1, top + 8, ex + 1, top + 11], fill=rgb(INK))
+        d.line([(ex + side * 3, top + 5), (ex - side * 2, top + 7)], fill=rgb(INK))
+    d.line([(cx - 2, top + 15), (cx + 2, top + 15)], fill=rgb(INK))
+    return edged(im, shade(col, -0.6))
+
+
+def cracks(n):
+    """What is drawn over a ledge that crumbles: cracks down through it, one tile's worth (two sorts)."""
+    im = Image.new("RGBA", (24, 20), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    dark, lit = (20, 12, 16, 210), (255, 255, 255, 70)
+    for pts in ([[(5, 0), (7, 5), (4, 9), (8, 14), (6, 19)], [(17, 0), (15, 4), (18, 8), (16, 12)], [(7, 5), (11, 7)]] if n == 0 else [[(11, 0), (9, 6), (13, 10), (10, 15), (12, 19)], [(20, 0), (21, 5), (19, 9)], [(13, 10), (17, 12)], [(3, 0), (4, 4)]]):
+        d.line(pts, fill=dark)
+        d.line([(x + 1, y) for x, y in pts], fill=lit)
+    return im
+
+
+def drop(n):
+    """A drop of what a spray bottle squirts (white: the game gives it its colour), and three pictures of its splash."""
+    im = Image.new("RGBA", (12, 12), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    if n == 0:
+        d.ellipse([2, 2, 9, 9], fill=(255, 255, 255, 255))
+        d.point([(4, 4)], fill=(255, 255, 255, 255))
+        d.ellipse([3, 3, 8, 8], fill=(225, 240, 255, 255))
+        d.point([(4, 4), (5, 4)], fill=(255, 255, 255, 255))
+        return edged(im, "#2a5a8a")
+    r = 1 + n
+    for a in range(0, 181, 45):
+        x, y = 5.5 + (r + 1.5) * math.cos(math.radians(a)), 10 - (r + 1.5) * math.sin(math.radians(a)) * 0.9
+        d.rectangle([x - 0.5, y - 0.5, x + (0.5 if n < 3 else 0), y + (0.5 if n < 3 else 0)], fill=(235, 245, 255, 255 if n < 3 else 170))
+    return im
+
+
+def mask(lean=0, small=False):
+    """What Akane finds where Peek finds catnip: an oni's mask. A red face, two pale horns, gold eyes under a black scowl, and a grin with
+    a fang at each end. (`small`: 16 across, for beside how long it lasts.) `lean` tips its horns a little, as what is in a bubble rocks."""
+    if small:
+        im = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
+        d = ImageDraw.Draw(im)
+        for side in (-1, 1):
+            d.polygon([(7.5 + side * 3, 5), (7.5 + side * 6, 0), (7.5 + side * 6, 5)], fill=rgb("#f3e6c8"))
+        d.rounded_rectangle([2, 4, 13, 14], 4, fill=rgb("#d8202f"))
+        d.line([(3, 6), (6, 8)], fill=rgb("#1a1422"))
+        d.line([(12, 6), (9, 8)], fill=rgb("#1a1422"))
+        d.point([(5, 9), (10, 9)], fill=rgb("#ffd84a"))
+        d.line([(5, 12), (10, 12)], fill=rgb("#1a1422"))
+        d.point([(5, 11), (10, 11)], fill=rgb("white"))
+        return edged(im, "#1a1422")
+    im = Image.new("RGBA", (27, 29), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    cx = 13
+    #  its horns, banded with red as her own are
+    for side in (-1, 1):
+        tip = (cx + side * 10 + lean, 0)
+        d.polygon([(cx + side * 4, 9), tip, (cx + side * 10, 10)], fill=rgb("#f3e6c8"))
+        d.line([(cx + side * 9, 9), (tip[0], 2)], fill=rgb("#c9b58a"))
+        d.line([(cx + side * 6, 6), (cx + side * 10, 6)], fill=rgb("#d8202f"))
+    #  its face: wide at the brow, a jaw under it
+    d.rounded_rectangle([2, 7, 24, 22], 7, fill=rgb("#d8202f"))
+    d.rounded_rectangle([6, 16, 20, 27], 5, fill=rgb("#d8202f"))
+    d.line([(6, 9), (15, 8)], fill=rgb("#ff6a5a"))                       # a light across its brow
+    d.line([(8, 26), (18, 26)], fill=rgb("#8a0f1e"))                     # and the shade under its jaw
+    d.line([(3, 14), (3, 19)], fill=rgb("#8a0f1e"))
+    d.line([(23, 14), (23, 19)], fill=rgb("#8a0f1e"))
+    for side in (-1, 1):
+        ex = cx + side * 5
+        d.rectangle([ex - 2, 14, ex + 2, 16], fill=rgb("#1a1422"))
+        d.rectangle([ex - 1, 14, ex + 1, 15], fill=rgb("#ffd84a"))
+        d.point([(ex, 15)], fill=rgb("#1a1422"))
+        d.line([(cx + side * 9, 10), (cx + side * 2, 13)], fill=rgb("#1a1422"), width=2)   # its scowl
+    d.point([(cx - 1, 18), (cx + 1, 18)], fill=rgb("#8a0f1e"))           # its nose
+    #  its grin: black, a row of teeth, and a fang up from each end
+    d.rectangle([7, 21, 19, 23], fill=rgb("#1a1422"))
+    for x in range(9, 18, 2):
+        d.point([(x, 22)], fill=rgb("white"))
+    for side in (-1, 1):
+        fx = cx + side * 6
+        d.polygon([(fx - 1, 23), (fx, 19), (fx + 1, 23)], fill=rgb("white"))
+    return edged(im, "#1a1422")
+
+
+#  What is picked up, each in its bubble: catnip, a star, a shark. (Akane's are made at the end: a mask for the catnip, a katana for the shark.) Two pictures of each (what is in the bubble rocks).
 ITEM = 42
 ITEMS = [("nip", "#63e6a0"), ("star", "#ffd84a"), ("shark", "#6fb7e8")]
 
@@ -1289,6 +1587,8 @@ def item(kind, tint, step):
         d.line([(m - 2, m + 3), (m, m + 4), (m + 2, m + 3)], fill=rgb(INK))
     elif kind == "katana":
         im.alpha_composite(katana(42 + lean * 7, ITEM, 0.62, 19))
+    elif kind == "mask":
+        im.alpha_composite(mask(lean), (m - 13, m - 14))
     elif kind == "shark":
         y = m + lean
         d.polygon([(m + 6, y), (m + 14, y - 6), (m + 11, y), (m + 14, y + 5)], fill=rgb("shark_d"))
@@ -1779,10 +2079,21 @@ def main():
     pictures["A_BLADE"] = [katana(t * 22.5) for t in range(16)]
     pictures["A_ITEM"] = [item("katana", "#ff3b4a", i) for i in range(2)]
     pictures["A_SMALL"] = [katana(45, 16, 0.3, 19)]
+    #  an oni's mask in a bubble, in place of the catnip; and small, beside how long it lasts
+    pictures["A_MASK"] = [item("mask", "#ff3b4a", i) for i in range(2)]
+    pictures["A_MASK_S"] = [mask(small=True)]
     #  (and as she wears the one she picks up, across her back: bigger, its point down and a little forward)
     pictures["A_BIG"] = [katana(152, 164, 1.25)]
     #  what she gathers in place of fish: four pictures of a red flame, then four of the rare blue one
     pictures["A_FLAME"] = [flame(gold, i) for gold in (False, True) for i in range(4)]
+    #  the newer critters (a row for each land: two of it going, one of it flat), and the newer things in the way
+    pictures["C_BAT"] = [bat(land, i) if i < 2 else flat(bat(land, 1), 1.1, 0.35) for land in range(LANDS) for i in range(3)]
+    pictures["C_SPRAY"] = [spray(land, i) if i < 2 else flat(spray(land, 0)) for land in range(LANDS) for i in range(3)]
+    pictures["C_BURR"] = [burr(land, i) if i < 2 else flat(burr(land, 0)) for land in range(LANDS) for i in range(3)]
+    pictures["H_FALL"] = [faller(land) for land in range(LANDS)]
+    pictures["H_LEAP"] = [leaper(col, i % 2, i >= 2) for col in POOLS for i in range(4)]
+    pictures["H_CRACK"] = [cracks(i) for i in range(2)]
+    pictures["H_DROP"] = [drop(i) for i in range(4)]
     pictures["WHO_CHIP"] = [chip(who, lit) for who in ("peek", "oni") for lit in (False, True)]
     consts = dict(__import__("make_dragon").CONSTS)
     consts["P_SWING_HAND"] = [swing_hand(pose) for pose in SWING]

@@ -22,6 +22,7 @@ pub fn sprite(c: &mut Canvas, k: &K, x: f32, y: f32, at: [f32; 4], flip: bool) {
 
 pub fn draw(c: &mut Canvas, s: &mut Scene, g: &Game, k: &K) {
     backdrop(c, s, g, k);
+    haze(c, g, k);
     weather(c, s, g, k);
     ground(c, g, k);
     hazards(c, s, g, k);
@@ -31,12 +32,179 @@ pub fn draw(c: &mut Canvas, s: &mut Scene, g: &Game, k: &K) {
     for (i, e) in g.foes_seen().enumerate() {
         critter(c, g, k, i, e);
     }
+    drops(c, g, k);
     club(c, g, k, true);
     peek(c, s, g, k);
     club(c, g, k, false);
     shots(c, g, k);
     blows(c, s, g, k);
     bursts(c, s, g, k);
+    edges(c, s, g, k);
+}
+
+/// How much of each land is here: the meadow's is what the others leave.
+fn lands_here(k: &K) -> [f32; 6] {
+    let bi = k.bi;
+    [(1.0 - bi[1] - bi[2] - bi[3] - bi[4] - bi[5]).clamp(0.0, 1.0), bi[1], bi[2], bi[3], bi[4], bi[5]]
+}
+
+/// What the sky does, over what is far off: over the ice the northern lights, two ribbons of them that fold and drift; over the meadow by
+/// day the sun's rays, and by night fireflies; over the desert the sun's glare; over the city two searchlights that sweep; over the wasteland
+/// lightning, now and then. And at night, where there is a sky, now and then a star falls.
+fn sky_show(c: &mut Canvas, k: &K) {
+    let K { cs, time, cam, nt, bi, .. } = *k;
+    let dot = cs / TILE_PX;
+    let (vw, vh) = VIEW;
+    let lands = lands_here(k);
+    let open = (1.0 - bi[3] - bi[4]).clamp(0.0, 1.0);
+    let day = (1.0 - 2.0 * nt).clamp(0.0, 1.0);
+    let night = (2.0 * nt - 1.0).clamp(0.0, 1.0);
+    //  the northern lights (brighter by night)
+    if lands[1] > 0.01 {
+        for band in 0..2 {
+            let bf = band as f32;
+            let col = [hex(0x5ef0a8), hex(0xb48cff)][band];
+            let mut x = 0.0;
+            while x < vw {
+                let wx = x + cam * 3.0;
+                let top = (34.0 + 40.0 * bf + 13.0 * sd(wx * 1.3 + time * 22.0 + bf * 140.0) + 19.0 * sd(wx * 0.45 - time * 13.0 + bf * 60.0)).round();
+                let tall = (60.0 + 28.0 * sd(wx * 2.1 + time * 31.0 + bf * 90.0)).round();
+                let o = lands[1] * (0.3 + 0.16 * sd(wx * 3.7 + time * 50.0)) * (0.45 + 0.55 * nt);
+                let (sx, sy) = scr(k, x, top);
+                let stops = [(0.0, col.o(0.0)), (0.2, col.o(o)), (1.0, col.o(0.0))];
+                c.rect(sx, sy, 4.0 * dot, tall * dot, 0.0, Paint::Linear([sx, sy], [sx, sy + tall * dot], &stops));
+                x += 4.0;
+            }
+        }
+    }
+    //  the sun's rays, fanned out below it, each coming and going
+    let (sunx, suny) = ((14.6 * TILE_PX).round(), (1.9 * TILE_PX).round());
+    let rays = (lands[0] + 0.7 * lands[2]) * day;
+    if rays > 0.01 {
+        let (sx, sy) = scr(k, sunx, suny);
+        for i in 0..7 {
+            let f = i as f32;
+            let o = rays * (0.07 + 0.05 * sd(time * 35.0 + f * 80.0));
+            let (len, wide) = (430.0 * dot, (10.0 + 8.0 * (i % 3) as f32) * dot);
+            c.push_turn(sx, sy, 96.0 + f * 13.0 + 2.5 * sd(time * 14.0 + f * 50.0));
+            let stops = [(0.0, hex(0xfff6d0).o(0.0)), (0.12, hex(0xfff6d0).o(o)), (1.0, hex(0xfff6d0).o(0.0))];
+            c.rect(sx, sy - wide / 2.0, len, wide, 0.0, Paint::Linear([sx, sy], [sx + len, sy], &stops));
+            c.pop();
+        }
+    }
+    if lands[2] * day > 0.01 {
+        light(c, k, sunx, suny, 2, 0xffe6a8, 0.55 * lands[2] * day);
+    }
+    //  fireflies, low over the meadow at night: each wanders, and its light comes and goes
+    let flies = lands[0] * night;
+    if flies > 0.01 {
+        for i in 0..12 {
+            let f = i as f32;
+            let x = md(f * 71.3 + 90.0 * rnd(f + 800.0) - cam * TILE_PX * 0.8, vw + 40.0) - 20.0 + 14.0 * sd(time * 40.0 + f * 77.0);
+            let y = vh - 96.0 - 70.0 * rnd(f + 810.0) + 10.0 * sd(time * 55.0 + f * 31.0);
+            let o = flies * sd(time * 110.0 + f * 100.0).max(0.0);
+            light(c, k, x, y, 0, 0xd8ff6a, 0.75 * o);
+            speck(c, k, x - 1.0, y - 1.0, 2.0, hex(0xf4ffb0).o(o));
+        }
+    }
+    //  a falling star: one every nine seconds or so, a streak down the sky, a different way each time
+    let n = (time / 9.0).floor();
+    let t = (time - n * 9.0) / 0.7;
+    if t < 1.0 && nt * open > 0.3 {
+        let (x0, y0) = (vw * (0.15 + 0.6 * rnd(n + 900.0)), 14.0 + 50.0 * rnd(n + 910.0));
+        for j in 0..9 {
+            let jf = j as f32;
+            let tt = t - jf * 0.02;
+            if tt > 0.0 {
+                speck(c, k, x0 + 230.0 * tt, y0 + 100.0 * tt, if j < 2 { 2.0 } else { 1.0 }, WHITE.o(nt * open * (1.0 - t) * (1.0 - jf / 9.0)));
+            }
+        }
+    }
+    //  the city's searchlights, from behind its towers
+    if bi[4] > 0.01 {
+        for i in 0..2 {
+            let f = i as f32;
+            let (sx, sy) = scr(k, md(vw * (0.22 + 0.5 * f) - cam * 4.0, vw + 80.0) - 40.0, vh - 60.0);
+            let (len, wide) = (360.0 * dot, 16.0 * dot);
+            let col = [k.neon_a, k.neon_b][i];
+            c.push_turn(sx, sy, -90.0 + 30.0 * sd(time * 17.0 + f * 130.0));
+            let stops = [(0.0, col.o(0.2 * bi[4])), (1.0, col.o(0.0))];
+            c.rect(sx, sy - wide / 2.0, len, wide, 0.0, Paint::Linear([sx, sy], [sx + len, sy], &stops));
+            c.pop();
+        }
+    }
+    //  lightning over the wasteland: the whole sky lit for a moment (twice: it flickers), and the bolt itself, a crooked line down it
+    if bi[5] > 0.01 {
+        let n = ((time + 3.0) / 7.3).floor();
+        let t = time + 3.0 - n * 7.3;
+        let lit = if t < 0.12 { 1.0 } else if t < 0.2 { 0.2 } else if t < 0.26 { 0.8 } else if t < 0.7 { 0.5 * (1.0 - (t - 0.26) / 0.44) } else { 0.0 };
+        if lit > 0.0 {
+            let (sx, sy) = scr(k, 0.0, 0.0);
+            c.rect(sx, sy, vw * dot, vh * dot, 0.0, hex(0xffe8e0).o(0.2 * lit * bi[5]));
+            if t < 0.26 {
+                let (mut x, mut y) = (vw * (0.15 + 0.7 * rnd(n + 950.0)), 0.0);
+                for j in 0..9 {
+                    let jf = j as f32;
+                    let (nx, ny) = (x + (rnd(n * 7.0 + jf) - 0.5) * 44.0, y + 14.0 + 16.0 * rnd(n * 3.0 + jf + 20.0));
+                    let (a, b) = (scr(k, x.round(), y.round()), scr(k, nx.round(), ny.round()));
+                    c.line(a.0, a.1, b.0, b.1, 2.0 * dot, hex(0xfff4f0).o(lit * bi[5]));
+                    (x, y) = (nx, ny);
+                }
+            }
+        }
+    }
+}
+
+/// The air between what is far off and the ground she runs on: paler towards the ground where there is a sky, lit from below by the lava in
+/// the cave and by the signs in the city, and thick with dust in the wasteland. It sets the ground apart from what is behind it.
+fn haze(c: &mut Canvas, _g: &Game, k: &K) {
+    let lands = lands_here(k);
+    let (vw, vh) = VIEW;
+    let dot = k.cs / TILE_PX;
+    let (sx, sy) = scr(k, 0.0, vh * 0.42);
+    let h = vh * 0.58 * dot;
+    let night = 1.0 - 0.6 * k.nt;
+    for (land, col, o) in [(0, mix(k.sky_b, WHITE, 0.5), 0.2 * night), (1, hex(0xdff0ff), 0.24 * night), (2, hex(0xffe2b0), 0.24 * night), (3, k.lavc, 0.2), (4, k.neon_b, 0.16), (5, hex(0xb06a50), 0.2)] {
+        if lands[land] > 0.01 {
+            let stops = [(0.0, col.o(0.0)), (1.0, col.o(o * lands[land]))];
+            c.rect(sx, sy, vw * dot, h, 0.0, Paint::Linear([sx, sy], [sx, sy + h], &stops));
+        }
+    }
+}
+
+/// Over everything in the view: its edges a little darker than its middle (so the eye stays on her); red at the edges for a moment when she
+/// is hurt, and a slow red pulse there while she is on her last heart.
+fn edges(c: &mut Canvas, s: &Scene, g: &Game, k: &K) {
+    let (vw, vh) = VIEW;
+    let dot = k.cs / TILE_PX;
+    let (x0, y0) = scr(k, 0.0, 0.0);
+    let (w, h) = (vw * dot, vh * dot);
+    let hurt = if s.t_hurt >= 0.0 { (1.0 - (s.time - s.t_hurt) / 0.5).clamp(0.0, 1.0) } else { 0.0 };
+    let last = if g.state == PLAY && g.hearts == 1 { 0.5 + 0.5 * sd(k.time * 200.0) } else { 0.0 };
+    let red = (0.5 * hurt * hurt + 0.16 * last).min(0.6);
+    for (col, o, deep) in [(BLACK, 0.3, 0.2), (hex(0xff2030), red, 0.26)] {
+        if o <= 0.003 {
+            continue;
+        }
+        let (dx, dy) = (w * deep, h * deep * 1.2);
+        let stops = [(0.0, col.o(o)), (1.0, col.o(0.0))];
+        c.rect(x0, y0, dx, h, 0.0, Paint::Linear([x0, y0], [x0 + dx, y0], &stops));
+        c.rect(x0 + w - dx, y0, dx, h, 0.0, Paint::Linear([x0 + w, y0], [x0 + w - dx, y0], &stops));
+        let stops = [(0.0, col.o(o * 0.8)), (1.0, col.o(0.0))];
+        c.rect(x0, y0, w, dy, 0.0, Paint::Linear([x0, y0], [x0, y0 + dy], &stops));
+        c.rect(x0, y0 + h - dy, w, dy, 0.0, Paint::Linear([x0, y0 + h], [x0, y0 + h - dy], &stops));
+    }
+}
+
+/// A shadow on the ground under something `up` tiles over it: `wide` pixels across at its fullest, smaller and fainter the higher the thing is.
+fn shadow(c: &mut Canvas, k: &K, x: f32, ground: f32, up: f32, wide: f32) {
+    let far = (up / 4.5).clamp(0.0, 1.0);
+    let w = (wide * (1.0 - 0.55 * far)).round();
+    let (px, py) = (vx(k, x), vy(ground));
+    let dark = hex(0x0a0814);
+    let (a, b) = (scr(k, px - (w / 2.0).round(), py - 1.0), k.cs / TILE_PX);
+    c.rect(a.0, a.1, w * b, 3.0 * b, 0.0, dark.o(0.3 * (1.0 - 0.6 * far)));
+    c.rect(a.0 + 3.0 * b, a.1 - b, (w - 6.0).max(1.0) * b, 5.0 * b, 0.0, dark.o(0.2 * (1.0 - 0.6 * far)));
 }
 
 /// The view, in its own pixels.
@@ -145,6 +313,8 @@ fn backdrop(c: &mut Canvas, _s: &Scene, g: &Game, k: &K) {
     } else {
         put(c, k, sunx - 36.0, suny - 36.0, at::MOON[0], false, sun_o * (2.0 * nt - 1.0).clamp(0.0, 1.0), plain);
     }
+
+    sky_show(c, k);
 
     //  the city: a low sun in bands, and towers far off with lit floors and a light that blinks on each mast
     if bi[4] > 0.01 {
@@ -336,15 +506,51 @@ fn ground(c: &mut Canvas, g: &Game, k: &K) {
         }
         //  the ledge: its two ends, and its middle laid end to end between them
         let r = at::LEDGE[land];
-        let (x0, wide, top) = (wx(l.x), (l.w * TILE_PX).round().max(24.0), wy(l.y) - 8.0);
-        put(c, k, x0, top, sub(r, 0.0, 0.0, 12.0, r[3]), false, 1.0, [1.0; 3]);
+        let (mut x0, wide, mut top) = (wx(l.x), (l.w * TILE_PX).round().max(24.0), wy(l.y) - 8.0);
+        //  one that crumbles: cracked, and a little darker. Stood on, it shakes, and bits drop from it; then it falls away, fading; and a
+        //  while after it is there again
+        let (mut seen, mut tint) = (1.0, [1.0; 3]);
+        if l.k == 2 {
+            use crate::game::{CRUMBLE_BACK, CRUMBLE_S};
+            tint = [0.86, 0.8, 0.8];
+            if l.t >= CRUMBLE_S {
+                let f = l.t - CRUMBLE_S;
+                if f < 0.6 {
+                    top += (420.0 * f * f).round();
+                    seen = 1.0 - f / 0.6;
+                } else {
+                    seen = ((l.t - (CRUMBLE_BACK - 0.4)) / 0.4).clamp(0.0, 1.0);
+                }
+            } else if l.t > 0.0 {
+                x0 += (sd(time * 2900.0 + l.id as f32 * 50.0) * 1.4).round();
+                top += (sd(time * 2300.0) * 0.8).round();
+                for n in 0..4 {
+                    let nf = n as f32;
+                    let t = fract(time * 2.4 + nf * 0.27);
+                    speck(c, k, x0 + 4.0 + (wide - 8.0) * rnd(l.id as f32 + nf * 3.0), top + 14.0 + 40.0 * t * t, 2.0, hex(0x2a2028).o(0.8 * (1.0 - t)));
+                }
+            }
+        }
+        if seen <= 0.0 {
+            continue;
+        }
+        put(c, k, x0, top, sub(r, 0.0, 0.0, 12.0, r[3]), false, seen, tint);
         let mut at_x = 12.0;
         while at_x < wide - 12.0 {
             let part = (wide - 12.0 - at_x).min(112.0);
-            put(c, k, x0 + at_x, top, sub(r, 12.0, 0.0, part, r[3]), false, 1.0, [1.0; 3]);
+            put(c, k, x0 + at_x, top, sub(r, 12.0, 0.0, part, r[3]), false, seen, tint);
             at_x += part;
         }
-        put(c, k, x0 + wide - 12.0, top, sub(r, 124.0, 0.0, 12.0, r[3]), false, 1.0, [1.0; 3]);
+        put(c, k, x0 + wide - 12.0, top, sub(r, 124.0, 0.0, 12.0, r[3]), false, seen, tint);
+        if l.k == 2 {
+            let mut cx = 4.0;
+            let mut n = l.id as usize;
+            while cx + 24.0 <= wide - 2.0 {
+                put(c, k, x0 + cx, top + 5.0, at::H_CRACK[n % 2], false, seen, [1.0; 3]);
+                cx += 26.0;
+                n += 1;
+            }
+        }
     }
 }
 
@@ -439,6 +645,56 @@ fn hazards(c: &mut Canvas, s: &Scene, g: &Game, k: &K) {
             }
             //  a cactus, in the desert (dead and grey, in the wasteland). Not to be landed on.
             4 => piece(c, k, x, y, -16.0, -55.0, [if z.b == 5 { 32.0 } else { 0.0 }, 2124.0, 32.0, 56.0]),
+            //  what falls from above: a mark on the ground where it will land (it flashes, quicker as the thing comes), then the thing,
+            //  with the air it tears through behind it; then, broken, bits of it thrown up, and dust
+            5 if z.t >= 0.0 => {
+                let col = hex(pk(b, [0x8a5a2c, 0xbfe6ff, 0xc98a52, 0x5a4048, 0xff2bd6, 0xe9dfc6]));
+                let (px, gy) = (vx(k, z.x), vy(z.y));
+                if z.broke == 0.0 {
+                    let near = (z.t / crate::game::FALL_WARN).min(1.0);
+                    let on = fract(z.t * (4.0 + 6.0 * near)) < 0.6;
+                    let hot = if b == 1 { [0.6, 0.9, 1.0] } else { [1.0, 0.45, 0.35] };
+                    putc(c, k, px, gy - 2.0, looped(&at::D_TARGET, z.t, 10.0), false, if on { 0.95 } else { 0.4 }, hot);
+                    c.rect(scr(k, px - 1.0, 0.0).0, fy0 + jy, 2.0 * cs / tile, (gy - 4.0) * cs / tile, 0.0, WHITE.o(0.05 + 0.07 * near));
+                    if z.fy < crate::game::FALL_FROM {
+                        let fy = vy(z.fy);
+                        for n in 1..5 {
+                            let nf = n as f32;
+                            c.rect(scr(k, px - 6.0 + nf * 2.0, 0.0).0, scr(k, 0.0, fy - 44.0 - nf * 9.0).1, 1.0 * cs / tile, 8.0 * cs / tile, 0.0, WHITE.o(0.35 - 0.06 * nf));
+                        }
+                        put(c, k, px - 13.0, fy - 44.0, at::H_FALL[b], false, 1.0, [1.0; 3]);
+                    }
+                } else {
+                    let (age, fy) = (z.broke, vy(z.fy));
+                    for n in 0..9 {
+                        let nf = n as f32;
+                        let (vx0, vy0) = ((rnd(id + nf * 7.0) - 0.5) * 150.0, -(60.0 + 110.0 * rnd(id * 3.0 + nf * 5.0)));
+                        let (sx, sy) = (px + vx0 * age, fy - 8.0 + vy0 * age + 260.0 * age * age);
+                        let size = 2.0 + (n % 3) as f32;
+                        speck(c, k, sx, sy.min(gy - size), size, mix(col, if n % 2 == 0 { WHITE } else { hex(0x1a1422) }, 0.25).o(1.0 - age / 0.7));
+                    }
+                    if let Some(r) = once(&at::D_DUST, age, 0.45) {
+                        putc(c, k, px, gy - 13.0, r, false, 0.85, [1.0; 3]);
+                    }
+                }
+            }
+            //  what leaps out of a pit: a blob of what the pit is full of, its point behind it, drips falling from it, and its light
+            6 => {
+                if let Some(ly) = Game::leap(g.clock, z.id, z.y) {
+                    let sort = if b == 4 { 1 } else if b == 5 { 2 } else { 0 };
+                    let hc = pk(sort, [k.lavc, k.neon_a, hex(0xa6d63a)]);
+                    let down = Game::leap_falls(g.clock, z.id);
+                    let (px, py) = (vx(k, z.x), vy(ly));
+                    light(c, k, px, py - 17.0, 1, [0xff7a2a, 0x35e8ff, 0xa6d63a][sort], 0.5);
+                    for n in 0..3 {
+                        let nf = n as f32;
+                        let t = fract(time * 2.2 + nf * 0.31 + id * 0.17);
+                        speck(c, k, px - 5.0 + nf * 4.0, py + if down { -34.0 - 14.0 * t } else { 2.0 + 16.0 * t }, 2.0, hc.o(0.9 * (1.0 - t)));
+                    }
+                    let fr = ((time * 8.0 + id) as usize) % 2;
+                    put(c, k, px - 13.0, py - 34.0, at::H_LEAP[sort * 4 + if down { 2 } else { 0 } + fr], false, 1.0, [1.0; 3]);
+                }
+            }
             _ => {}
         }
     }
@@ -484,6 +740,11 @@ fn pickups(c: &mut Canvas, g: &Game, k: &K) {
             sprite(c, k, x, y, at::A_ITEM[step as usize], false);
             continue;
         }
+        if it.k == 1 && g.who == 1 {
+            //  (nor catnip, but an oni's mask)
+            sprite(c, k, x, y, at::A_MASK[step as usize], false);
+            continue;
+        }
         let row = match it.k { 2 => 1.0, 3 => 2.0, _ => 0.0 };
         sprite(c, k, x, y, [42.0 * step, 1850.0 + row * 42.0, 42.0, 42.0], false);
     }
@@ -517,9 +778,28 @@ fn critter(c: &mut Canvas, g: &Game, k: &K, i: usize, e: &crate::game::Foe) {
         }
         2 => (1178.0, 50.0, 24.0, step, e.dir < 0.0),
         //  a cucumber hops on the spot (`dir` says how fast it is going, 0 to 1: it is long on its way up and down), its eyes on Peek
-        _ => (1322.0, 36.0, 88.0, if e.dir > 0.45 { 1.0 } else { 0.0 }, g.p.x < e.x),
+        3 => (1322.0, 36.0, 88.0, if e.dir > 0.45 { 1.0 } else { 0.0 }, g.p.x < e.x),
+        //  a bat flaps (quicker on its way up), and has a shadow on the ground under it
+        4 => (0.0, 40.0, 30.0, if fract(time * 7.0 + i as f32 * 0.37) < 0.5 { 0.0 } else { 1.0 }, false),
+        //  a spray bottle squeezes just before it squirts, and a bead swells at its nozzle
+        5 => (0.0, 30.0, 46.0, if Game::squirt(g.clock, e.id) > crate::game::SQUIRT_S - 0.4 { 1.0 } else { 0.0 }, e.dir < 0.0),
+        //  a burr rolls
+        _ => (0.0, 38.0, 38.0, if fract((e.x * 1.7).abs()) < 0.5 { 0.0 } else { 1.0 }, false),
     };
     let frame = if dead { 2.0 } else { frame };
+    //  (its shadow on the ground under it: none over a pit)
+    if !dead {
+        if let Some(floor) = g.floor(e.x).filter(|f| *f <= e.y + 0.01) {
+            shadow(c, k, e.x, floor, e.y - floor, w * 0.8);
+        }
+    }
+    //  (the newer ones are among the world's pictures: where each is, is in atlas.rs)
+    let rect = match e.k {
+        4 => at::C_BAT[e.land.min(5) as usize * 3 + frame as usize],
+        5 => at::C_SPRAY[e.land.min(5) as usize * 3 + frame as usize],
+        6 => at::C_BURR[e.land.min(5) as usize * 3 + frame as usize],
+        _ => [frame * w, top + land * h, w, h],
+    };
     //  (a ward: a pale ring round it that turns, and a second inside it; her sword rings off it)
     if e.ward && !dead {
         let (cx, cy, r) = (x, y - h * 0.45 * dot, w.max(h) * 0.7 * dot);
@@ -537,14 +817,41 @@ fn critter(c: &mut Canvas, g: &Game, k: &K, i: usize, e: &crate::game::Foe) {
         if !dead {
             c.ellipse(x, y - h * 0.45 * dot, (w.max(h) * 0.62) * dot, hex(0xff2a3a).o(0.2 * blood));
         }
-        let (sx, sy) = (frame * w, top + land * h);
+        let (sx, sy) = (rect[0], rect[1]);
         let left = fx0 + ((x - fx0) / dot - w / 2.0).round() * dot;
         let topy = fy0 + jy + ((y - (h / 2.0 - 1.0) * dot - fy0 - jy) / dot - h / 2.0).round() * dot;
         let (u0, u1) = if flip { (sx + w, sx) } else { (sx, sx + w) };
         c.image_tint(left, topy, w * dot, h * dot, [u0 / SHEET_W, sy / SHEET_H, u1 / SHEET_W, (sy + h) / SHEET_H], 1.0, [1.0, 1.0 - 0.45 * blood, 1.0 - 0.5 * blood]);
         return;
     }
-    sprite(c, k, x, y - (h / 2.0 - 1.0) * dot, [frame * w, top + land * h, w, h], flip);
+    sprite(c, k, x, y - (h / 2.0 - 1.0) * dot, rect, flip);
+}
+
+/// What the spray bottles squirt: drops in the air (the colour of what is in the bottle, which is the land's), and the splash where one came down.
+fn drops(c: &mut Canvas, g: &Game, k: &K) {
+    const WET: [u32; 6] = [0x5ab8f0, 0x9fe0ff, 0xf0c060, 0xff7a2a, 0x35e8ff, 0xa6d63a];
+    let tint = |x: f32| {
+        let h = hex(WET[g.biome(x).min(5) as usize]);
+        [0.45 + 0.55 * h.r, 0.45 + 0.55 * h.g, 0.45 + 0.55 * h.b]
+    };
+    for d in &g.drops {
+        //  (and two smaller behind it, where it has just been)
+        for n in (0..3).rev() {
+            let back = n as f32 * 0.035;
+            let (x, y) = (vx(k, d.x - d.vx * back), vy(d.y - d.vy * back));
+            if n == 0 {
+                putc(c, k, x, y, at::H_DROP[0], false, 1.0, tint(d.x));
+            } else {
+                let h = hex(WET[g.biome(d.x).min(5) as usize]);
+                speck(c, k, x - 1.0, y - 1.0, 3.0 - n as f32, h.o(0.7 - 0.2 * n as f32));
+            }
+        }
+    }
+    for s in &g.splashes {
+        if let Some(r) = once(&[at::H_DROP[1], at::H_DROP[2], at::H_DROP[3]], s.age, 0.36) {
+            putc(c, k, vx(k, s.x), vy(s.y) - 6.0, r, false, 1.0, tint(s.x));
+        }
+    }
 }
 
 /// Peek, as a pixel-art cat girl: one picture of her sheet (peek.png, drawn by make_sprites.py: five poses across, and down it her face as it is,
@@ -564,6 +871,13 @@ fn peek(c: &mut Canvas, s: &Scene, g: &Game, k: &K) {
     let won = g.state == VICTORY || g.state == WON;
     //  (Akane is never a shark: what she picks up in its place is a katana, see `blade`)
     let shark = shark && g.who == 0;
+    //  her shadow: on the ledge she stands on, else on the ground under her (none over a pit)
+    if !over {
+        let under = if p.on { Some(p.y) } else { g.floor(p.x).filter(|f| *f <= p.y + 0.01) };
+        if let Some(floor) = under {
+            shadow(c, k, p.x, floor, p.y - floor, 26.0 * ph / (1.5 * cs));
+        }
+    }
     let face = if won { 1 } else if shark && !over { if p.bite > 0.0 { 4 } else { 3 } } else if inv || over { 2 } else if s.joy.x > 0.2 { 1 } else { 0 };
     //  with a star: a glow in all its colours behind her (it flickers as the star runs out), and sparks
     let sk = s.sk.x.clamp(0.0, 1.0);

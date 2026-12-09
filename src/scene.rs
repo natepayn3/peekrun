@@ -150,6 +150,9 @@ pub struct Scene {
     pub t_gold: f32,
     pub t_power: f32,
     pub t_boom: f32,
+    /// (she landed hard; she was hurt)
+    pub t_land: f32,
+    pub t_hurt: f32,
     /// (the dragon: a bone hit back or broken, the dragon hit, its slam, its fall, its rising, and beating it)
     pub t_crack: f32,
     pub t_dhit: f32,
@@ -182,8 +185,8 @@ impl Scene {
             hpop: Spring::new(0.0, 160.0, 12.0), dim: Spring::calm(1.0), ovk: Spring::lively(1.0), nt: Spring::over(0.0, 2.0), bi: [Spring::over(0.0, 2.0); 6],
             bg: Spring::new(0.0, 140.0, 11.0), sk: Spring::quick(0.0), hlp: Spring::new(0.0, 200.0, 10.0), bng: Spring::new(0.0, 260.0, 9.0),
             chp: Spring::over(0.0, 0.26), sb: Spring::over(1.0, 0.52), bm: Spring::over(1.0, 0.7), easyk: Spring::lively(0.0), xh: Spring::quick(0.0),
-            pill: Spring::calm(0.0), t_got: -1.0, t_gold: -1.0, t_power: -1.0, t_boom: -1.0, t_crack: -1.0, t_dhit: -1.0, t_slam: -1.0, t_crumble: -1.0, t_rise: -1.0, t_win: -1.0,
-            em: (0..25).map(|i| Emitter::new(i * 7 + 3)).collect(),
+            pill: Spring::calm(0.0), t_got: -1.0, t_gold: -1.0, t_power: -1.0, t_boom: -1.0, t_land: -1.0, t_hurt: -1.0, t_crack: -1.0, t_dhit: -1.0, t_slam: -1.0, t_crumble: -1.0, t_rise: -1.0, t_win: -1.0,
+            em: (0..27).map(|i| Emitter::new(i * 7 + 3)).collect(),
             hot: None, pressed: None, song: String::new(), song_t: 9.0, bare: false, touch: false, held: [false; 4], fps: None,
         }
     }
@@ -201,10 +204,14 @@ impl Scene {
                 self.t_gold = self.time;
             }
             Ev::Hurt => {
+                self.t_hurt = self.time;
                 self.shk.impulse(300.0);
                 self.hpop.impulse(9.0);
             }
-            Ev::Land => self.lsq.impulse(5.0),
+            Ev::Land => {
+                self.t_land = self.time;
+                self.lsq.impulse(5.0);
+            }
             Ev::Jumped => self.lsq.impulse(-4.0),
             Ev::Stomp => {
                 self.lsq.impulse(-3.0);
@@ -465,10 +472,15 @@ impl Scene {
         let playing = g.state == PLAY;
         //  a fish eaten: a few small bubbles drifting up, and no more
         self.em[6].draw(c, &Particles { at: (wx(g.gx), wy(g.gy)), area: (0.4 * cs, 0.3 * cs), count: 7, life: (0.25, 0.5), speed: (15.0, 55.0), direction: -90.0, spread: 70.0, gravity: (0.0, -40.0), drag: 2.0, size: (3.0 * u, 1.0), colors: (WHITE, k.fishc), opacity: (0.7, 0.7), ..Default::default() }, time, false, Some(self.t_got));
+        //  dust kicked up behind her feet as she runs, and a puff of it either side where she lands hard (the colour of the land's ground)
+        let dustc = pk(g.bio as usize, [hex(0xd8e8c8), WHITE, k.sand, hex(0x8a6a70), hex(0x9aa8c8), k.dust]);
+        let feet = (wx(g.p.x - 0.25 * g.p.dir), wy(g.p.y + 0.06));
+        self.em[25].draw(c, &Particles { at: feet, area: (0.2 * cs, 0.05 * cs), count: 16, life: (0.25, 0.5), speed: (20.0, 70.0), direction: if g.p.dir > 0.0 { 200.0 } else { -20.0 }, spread: 30.0, gravity: (0.0, -40.0), drag: 2.0, size: (4.0 * u, 1.5 * u), colors: (dustc, dustc), opacity: (0.55, 0.0), shape: Shape::Square, ..Default::default() }, time, playing && g.p.on && g.p.vx.abs() > 5.0, None);
+        self.em[26].draw(c, &Particles { at: (wx(g.p.x), wy(g.p.y + 0.05)), area: (0.5 * cs, 0.05 * cs), count: 18, life: (0.25, 0.55), speed: (60.0, 190.0), direction: -90.0, spread: 170.0, gravity: (0.0, 120.0), drag: 3.0, size: (4.5 * u, 1.5 * u), colors: (dustc, dustc), opacity: (0.6, 0.0), shape: Shape::Square, ..Default::default() }, time, false, Some(self.t_land));
         //  what flies off a golden fish and a critter landed on, off something picked up, and off Peek while she has a star
         let pa = (wx(g.p.x), wy(g.p.y + 0.8));
         self.em[7].draw(c, &Particles { at: pa, area: (0.9 * cs, 1.4 * cs), count: 60, life: (0.3, 0.7), speed: (20.0, 90.0), gravity: (0.0, -60.0), size: (4.5 * u, 1.0), colors: (WHITE, k.goldc), shape: Shape::Spark, glow: true, ..Default::default() }, time, g.p.star > 0.0 && playing, None);
-        self.em[8].draw(c, &Particles { at: pa, area: (0.6 * cs, 0.8 * cs), count: 110, life: (0.4, 1.0), speed: (90.0, 360.0), gravity: (0.0, 200.0), drag: 1.3, size: (5.0 * u, 1.0), colors: (WHITE, if g.p.star > 0.0 { k.goldc } else { k.nipc }), shape: Shape::Spark, glow: true, ..Default::default() }, time, false, Some(self.t_power));
+        self.em[8].draw(c, &Particles { at: pa, area: (0.6 * cs, 0.8 * cs), count: 110, life: (0.4, 1.0), speed: (90.0, 360.0), gravity: (0.0, 200.0), drag: 1.3, size: (5.0 * u, 1.0), colors: (WHITE, if g.p.star > 0.0 { k.goldc } else if g.who == 1 { hex(0xff3b4a) } else { k.nipc }), shape: Shape::Spark, glow: true, ..Default::default() }, time, false, Some(self.t_power));
         self.em[9].draw(c, &Particles { at: (wx(g.gx), wy(g.gy)), area: (0.3 * cs, 0.3 * cs), count: 90, life: (0.4, 1.0), speed: (80.0, 330.0), gravity: (0.0, 360.0), drag: 1.2, size: (5.0 * u, 1.0), colors: (WHITE, k.goldc), shape: Shape::Spark, glow: true, ..Default::default() }, time, false, Some(self.t_gold));
         //  and off a critter bitten: a great many sparks
         let sa = (wx(g.sx), wy(g.sy + 0.25));
@@ -520,8 +532,14 @@ impl Scene {
             c.rect(fx0 + 0.95 * cs, fy0 + (1.24 + 0.46 * row) * cs, 1.5 * cs * amount.clamp(0.0, 1.0), 0.14 * cs, 0.07 * cs, col);
         };
         if big {
-            pic(c, fx0 + 0.62 * cs, fy0 + 1.3 * cs, [108.0, 2180.0, 16.0, 16.0]);
-            bar(c, 0.0, g.bigt(), k.nipc);
+            //  (Akane: not catnip but an oni's mask, and its bar red)
+            if g.who == 1 {
+                pic(c, fx0 + 0.62 * cs, fy0 + 1.3 * cs, crate::atlas::A_MASK_S[0]);
+                bar(c, 0.0, g.bigt(), hex(0xff3b4a));
+            } else {
+                pic(c, fx0 + 0.62 * cs, fy0 + 1.3 * cs, [108.0, 2180.0, 16.0, 16.0]);
+                bar(c, 0.0, g.bigt(), k.nipc);
+            }
         }
         if star {
             pic(c, fx0 + 0.62 * cs, fy0 + (1.31 + 0.46 * hbs) * cs, [124.0, 2180.0, 16.0, 16.0]);

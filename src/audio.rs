@@ -299,6 +299,8 @@ fn tones(s: Snd) -> Vec<Tone> {
             Tone { wave: noise, freq: 700.0, to: 160.0, ms: 900.0, volume: 0.6, release: 500.0, ..T },
         ],
         Snd::Spit => vec![Tone { wave: noise, freq: 900.0, to: 300.0, ms: 110.0, volume: 0.6, release: 60.0, ..T }, Tone { wave: Some(Wave::Square), freq: 260.0, to: 150.0, ms: 110.0, volume: 0.45, release: 60.0, ..T }],
+        Snd::Squirt => vec![Tone { wave: noise, freq: 2600.0, to: 900.0, ms: 90.0, volume: 0.4, release: 50.0, ..T }, Tone { freq: 700.0, to: 1100.0, ms: 70.0, volume: 0.3, release: 40.0, ..T }],
+        Snd::Thud => vec![Tone { wave: noise, freq: 700.0, to: 90.0, ms: 140.0, volume: 0.65, release: 90.0, ..T }, Tone { wave: Some(Wave::Triangle), freq: 120.0, to: 50.0, ms: 160.0, volume: 0.7, release: 90.0, ..T }],
         Snd::Swing => vec![Tone { wave: noise, freq: 2200.0, to: 600.0, ms: 120.0, volume: 0.45, release: 60.0, ..T }],
         Snd::Crack => vec![
             Tone { wave: noise, freq: 2600.0, to: 900.0, ms: 60.0, volume: 0.8, release: 50.0, ..T },

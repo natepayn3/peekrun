@@ -2,6 +2,13 @@
 
 An endless side-scroller: Peek, a pixel-art cat girl, runs through six lands eating fish. One program with everything inside it (pictures, typeface, the songs).
 
+Besides the dust bunnies, robot vacuums and hopping cucumbers, further on there are bats that swoop down into her way and up out of it
+(run under one while it is high, or land on it while it is low), spray bottles that stand and squirt at where she is (keep moving), and
+burrs that roll, all spikes: those cannot be landed on, only jumped over (or bitten, slashed, or touched with a star). And more is in the
+way: things fall from above where a mark flashing on the ground says they will (a pine cone, an icicle, a rock, a stalactite, a sign,
+a rib: each land has its own), some ledges are cracked and crumble a moment after she lands on them, and in the pits of the cave, the city
+and the Barrens a blob of what the pit is full of leaps out again and again, so the jump over it has to be timed.
+
 At the far end of the Barrens, the last and hardest land, the Bone Dragon rises out of the ground: a wall of ribs on the right that spits
 bones. Peek picks up a bone lying in its arena and swings it (X or a click) to hit them back into its mouth; twenty hits and it falls to
 bits. Then the run goes round again from the meadow, with half as many critters again and no stars, and beating the dragon a second time
@@ -9,8 +16,8 @@ wins it. A clock over the view says how long the run has taken, and the fastest 
 
 Once the dragon has been beaten, Akane the oni (silver hair, black horns banded with red, a sword at her hip) can run in Peek's place:
 their pictures are on the title either side of the game's name, and a click, a tap or Left/Right chooses. She has a sword where Peek
-has teeth: X (or a click) slashes at any time, and a critter right in front of her is gone. There are no stars for her, and where Peek
-would find a shark she finds a red katana, worn across her back for a while, which makes her slash reach far. At the dragon she needs no
+has teeth: X (or a click) slashes at any time, and a critter right in front of her is gone. There are no stars for her; where Peek
+finds catnip she finds an oni's mask (it does the same: she is big for a while), and where Peek would find a shark she finds a red katana, worn across her back for a while, which makes her slash reach far. At the dragon she needs no
 bone: her sword sends its bones back, from close to (or from far, with the katana). Her meadow (and the title, while she is the
 one chosen) has a song of its own, Dark Sky; the other lands' songs are the same for both.
 
