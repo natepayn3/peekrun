@@ -14,12 +14,14 @@ use std::io::Cursor;
 use std::time::Duration;
 
 const RATE: u32 = 44100;
-/// The lands' songs, and the last the dragon's (`DRAGON_SONG`).
-const NAMES: [&str; 7] = ["Meadow", "Ice", "Desert", "Lava Cave", "Neon City", "The Barrens", "Temporal Flow"];
+/// The lands' songs, then the dragon's (`DRAGON_SONG`), then the meadow's when it is Akane who runs (`AKANE_MEADOW`: the other lands' are
+/// the same for both).
+const NAMES: [&str; 8] = ["Meadow", "Ice", "Desert", "Lava Cave", "Neon City", "The Barrens", "Temporal Flow", "Dark Sky"];
 pub const DRAGON_SONG: usize = 6;
+pub const AKANE_MEADOW: usize = 7;
 /// The songs come inside the program; in a browser they are beside the page, and each is fetched when it is first wanted.
 #[cfg(not(target_arch = "wasm32"))]
-static SONGS: [&[u8]; 7] = [
+static SONGS: [&[u8]; 8] = [
     include_bytes!("../assets/songs/Meadow.ogg"),
     include_bytes!("../assets/songs/Ice.ogg"),
     include_bytes!("../assets/songs/Desert.ogg"),
@@ -27,6 +29,7 @@ static SONGS: [&[u8]; 7] = [
     include_bytes!("../assets/songs/Neon City.ogg"),
     include_bytes!("../assets/songs/The Barrens.ogg"),
     include_bytes!("../assets/songs/Temporal Flow.ogg"),
+    include_bytes!("../assets/songs/Dark Sky.ogg"),
 ];
 
 /// In a browser, what the sound plays through: everything is mixed here, and a frame's worth of it is posted every frame (`pump`) to the
@@ -163,8 +166,8 @@ mod fetched {
     use wasm_bindgen::JsCast;
 
     thread_local! {
-        static GOT: RefCell<[Option<Arc<[u8]>>; 7]> = const { RefCell::new([None, None, None, None, None, None, None]) };
-        static ASKED: RefCell<[bool; 7]> = const { RefCell::new([false; 7]) };
+        static GOT: RefCell<[Option<Arc<[u8]>>; 8]> = const { RefCell::new([None, None, None, None, None, None, None, None]) };
+        static ASKED: RefCell<[bool; 8]> = const { RefCell::new([false; 8]) };
     }
 
     async fn fetch(url: String) -> Option<Vec<u8>> {
@@ -423,7 +426,7 @@ impl Audio {
         if self.muted || self.out.is_none() {
             return;
         }
-        let land = land.min(DRAGON_SONG);
+        let land = if land < NAMES.len() { land } else { DRAGON_SONG };
         if Some(land) == self.cur && (self.playing() || !again) {
             self.next = None;
             return;

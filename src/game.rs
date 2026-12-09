@@ -6,7 +6,9 @@
 //! most). The score is how far she got, plus ten a fish (a golden one counts five) and fifteen a critter landed on. Now and then there is something
 //! to pick up: catnip makes her big for a while (a critter then only makes her small again), a star makes her quicker and flattens every critter
 //! she touches, and (seldom) a shark makes her one, who bites what is in front of her when X is pressed, or the view clicked. None of them saves
-//! her from a pit.
+//! her from a pit. (Akane, who can run in Peek's place once the dragon has been beaten, has a sword instead: X slashes at any time, and what is
+//! right in front of her is gone. There are no stars for her, and where Peek would find a shark she finds a red katana, worn across her back,
+//! and makes her slash reach far. At the dragon no bone lies in the arena: her sword sends its bones back.)
 //!
 //! The land changes every 750 m: meadow, ice (she slides), desert (cactuses), a lava cave, a neon city and a wasteland, the Barrens, which
 //! is the hardest of them (more pits, shorter ground to land on, more critters and quicker ones). At the far end of the Barrens the Bone
@@ -56,6 +58,15 @@ const POOL_GAP: f32 = 1.5;
 /// How long a swing of the bone takes, and the part of it that hits.
 pub const SWING_S: f32 = 0.34;
 const SWING_HIT: f32 = 0.22;
+/// Akane's sword swung at nothing: how long after the cut is over before she can swing again (a swing that meets something can be followed
+/// at once). And under her blood moon, how many of the critters at its fullest carry a ward that her sword rings off.
+const SWING_MISS: f32 = 0.55;
+const WARDED: f32 = 0.35;
+/// Akane's sword: how far past her and a critter's own widths a slash reaches, as it is (as far as the sword in her hands is seen to: its point is 1.9 tiles from her middle) and with the red katana she picks up
+/// in place of the shark (far); and how far ahead of her a slash sends one of the dragon's bones back, the same two (Peek's bone: 2.3).
+pub const SLASH_NEAR: f32 = 1.45;
+pub const SLASH_FAR: f32 = 3.6;
+const SLASH_BONE: (f32, f32) = (2.0, 4.4);
 /// How long picking the bone up takes.
 pub const GRAB_S: f32 = 0.6;
 const HW: f32 = 0.3; // half her width, and her height
@@ -194,6 +205,8 @@ pub struct Foe {
     caught: bool,
     /// How much quicker than its kind it is (the Barrens', and the second time round).
     fast: f32,
+    /// Warded (some are, under Akane's blood moon): her sword rings off it, and it has to be jumped on (the red katana cuts through).
+    pub ward: bool,
 }
 
 /// What the dragon throws: k 1 a bone in the air, 2 a bone rolling along the ground, 3 spikes of bone running along the ground (its slam:
@@ -301,6 +314,10 @@ pub struct Peek {
     pub club: bool,
     pub swing: f32,
     swing_cd: f32,
+    /// Akane's: this swing is still to be judged; it has met something; it has rung off a ward.
+    swing_live: bool,
+    swing_met: bool,
+    swing_rang: bool,
     pub grab: f32,
 }
 
@@ -386,6 +403,13 @@ pub struct Game {
     pub demo: bool,
     still: bool,
     pub easy: bool,
+    /// Who runs: 0 Peek, 1 Akane, the oni (hers to choose on the title once the dragon has been beaten: `unlocked`). They play alike.
+    pub who: u8,
+    pub unlocked: bool,
+    /// Akane's streak: how many critters she has cut down one after another without being hurt (each is worth more than the last).
+    pub combo: u32,
+    /// The dragon was beaten for the first time just now: the card that says it is beaten says who is waiting on the title.
+    pub new_who: bool,
     pad_a: bool,
     pad_x: bool,
     pad_start: bool,
@@ -467,7 +491,7 @@ impl Game {
             state: TITLE, cols: HashMap::new(), ground: vec![], plats: vec![], fish: vec![], foes: vec![], items: vec![], haz: vec![], next_item: 0.0,
             clock: 0.0, zone: 750.0, skip: 0, land0: 0, bio: 0, regen: 0.0, gen_x: 0, gen_h: 2, last_pit: true, uid: 0, cam: 0.0, p: Peek::default(),
             hearts: 3, max_hearts: 3, fish_n: 0, stomps: 0, far: START, best: 0, streak: 0, streak_t: 0.0, pop: String::new(), pop_t: 9.0, muted: false,
-            demo: false, still: false, easy: false, pad_a: false, pad_x: false, pad_start: false, typed: String::new(), cheat: false, warp: false, nite: 0.0, wind: 0.0, gust: 0.0, gust_in: 3.0, newbest: false,
+            demo: false, still: false, easy: false, who: 0, unlocked: false, combo: 0, new_who: false, pad_a: false, pad_x: false, pad_start: false, typed: String::new(), cheat: false, warp: false, nite: 0.0, wind: 0.0, gust: 0.0, gust_in: 3.0, newbest: false,
             final_text: String::new(), bid: 0, gx: 0.0, gy: 0.0, sx: 0.0, sy: 0.0, events: vec![], rng: Rng::new(seed),
             lap: 1, org: START, arena: None, dragon: None, shots: vec![], pools: vec![], bonus: 0, hx: 0.0, hy: 0.0, club_from: 0.0, best_time: 0.0, newbest_time: false, card_t: 0.0,
         };
@@ -564,7 +588,8 @@ impl Game {
     /// What a bubble holds: catnip most often, a star less, a shark seldom. (The second time round there are no stars.)
     fn pick_item(&mut self) -> u8 {
         let r = self.rng.f();
-        if self.lap > 1 {
+        // (nor are there any for Akane: she has her sword)
+        if self.lap > 1 || self.who == 1 {
             return if r < 0.65 { 1 } else { 3 };
         }
         if r < 0.5 {
@@ -610,14 +635,17 @@ impl Game {
         let id = self.next_id();
         let t = self.rng.f() * 3.0;
         // (the Barrens' are quicker, and every one is the second time round)
-        let fast = if land == 5 { 1.3 } else { 1.0 } * if self.lap > 1 { 1.15 } else { 1.0 };
-        self.foes.push(Foe { id, k, x, y: h, base: h, dir, lo, hi, t, land, dead: None, gone: false, caught: false, fast });
+        let fast = if land == 5 { 1.3 } else { 1.0 } * if self.lap > 1 { 1.15 } else { 1.0 } * (1.0 + 0.2 * self.moon_at(x));
+        let m = self.moon_at(x);
+        let ward = m > 0.12 && self.rng.f() < WARDED * m;
+        self.foes.push(Foe { id, k, x, y: h, base: h, dir, lo, hi, t, land, dead: None, gone: false, caught: false, fast, ward });
     }
 
     /// The dragon's arena, from where the level has got to: flat ground, the bone lying near its start, and the dragon under the ground.
     fn build_arena(&mut self) {
         let x = self.gen_x;
-        self.arena = Some(Arena { x, x2: x + ARENA, club: Some(x as f32 + 4.5), done: false });
+        // (no bone lies there for Akane: she has her sword)
+        self.arena = Some(Arena { x, x2: x + ARENA, club: (self.who == 0).then_some(x as f32 + 4.5), done: false });
         self.add_ground(ARENA, 2);
         self.last_pit = false;
         self.dragon = Some(Dragon { x: x as f32 + DRAGON_AT, hp: DRAGON_HP, phase: 0, t: 0.0, mouth: 0.0, claw: 0.0, hurt: 9.0, charge: 0.0, act: 0, act_t: 0.0, n: 0, fired: 0, cool: 1.4, last: 0 });
@@ -636,7 +664,8 @@ impl Game {
             return self.build_arena();
         }
         // the second time round there are half as many critters again
-        let more: f32 = if self.lap > 1 { 1.5 } else { 1.0 };
+        // (and under Akane's blood moon up to as many again as that, on top of it)
+        let more: f32 = if self.lap > 1 { 1.5 } else { 1.0 } * (1.0 + 0.6 * self.moon_at(self.gen_x as f32));
         let t = ((self.gen_x as f32 - START) / 420.0).clamp(0.0, 1.0);
         let mut h = self.gen_h;
         // the cave is the hard one: a pit (of lava) half the time and never a narrow one, a wide one nearly as often as not, shorter ground to land
@@ -943,10 +972,11 @@ impl Game {
             self.fish_n = 0;
             self.stomps = 0;
             self.far = START;
-            self.nite = 0.0;
+            self.nite = if self.who == 1 { 1.0 } else { 0.0 };
         }
         self.streak = 0;
         self.streak_t = 0.0;
+        self.combo = 0;
         self.extend();
         self.newbest = false;
     }
@@ -983,7 +1013,7 @@ impl Game {
         self.state = OVER;
         let s = self.score();
         self.newbest = s > self.best && s > 0 && !self.cheat;
-        self.final_text = format!("{} points · {} fish · {} m", commas(s), self.fish_n, self.dist());
+        self.final_text = format!("{} points · {} {} · {} m", commas(s), self.fish_n, if self.who == 1 { "flames" } else { "fish" }, self.dist());
         if s > self.best && !self.demo && !self.cheat {
             self.best = s;
             self.emit(Ev::Save);
@@ -1002,6 +1032,12 @@ impl Game {
         self.pools.clear();
         self.emit(Ev::Victory);
         self.snd(Snd::Fanfare);
+        // the first time it is ever beaten, Akane is there to choose on the title from then on
+        self.new_who = !self.unlocked && !self.demo;
+        if self.new_who {
+            self.unlocked = true;
+            self.emit(Ev::Save);
+        }
         if self.lap == 1 {
             self.state = VICTORY;
             // the lands are counted from the far end of the arena now
@@ -1014,7 +1050,7 @@ impl Game {
         let s = self.score();
         self.newbest = s > self.best && s > 0 && !self.cheat;
         self.newbest_time = (self.best_time <= 0.0 || self.clock < self.best_time) && !self.cheat;
-        self.final_text = format!("{} points · {} fish · {} m", commas(s), self.fish_n, self.dist());
+        self.final_text = format!("{} points · {} {} · {} m", commas(s), self.fish_n, if self.who == 1 { "flames" } else { "fish" }, self.dist());
         if !self.demo && !self.cheat {
             if self.newbest {
                 self.best = s;
@@ -1028,6 +1064,7 @@ impl Game {
 
     /// A heart lost. With none left the run is over; else she is safe for a moment.
     fn lose_heart(&mut self) -> bool {
+        self.combo = 0;
         self.hearts -= 1;
         self.regen = 0.0;
         self.emit(Ev::Hurt);
@@ -1050,6 +1087,7 @@ impl Game {
         if self.p.inv > 0.0 || self.p.star > 0.0 {
             return true;
         }
+        self.combo = 0;
         if self.p.big > 0.0 || self.p.shark > 0.0 {
             // big, or a shark: she is herself again, and that is all (big goes first)
             if self.p.big > 0.0 {
@@ -1083,23 +1121,60 @@ impl Game {
         self.snd(Snd::Bite);
     }
 
-    /// X, a click, the controller's X: a swing of the bone if she has it, else a bite if she is a shark.
+    /// Akane's blood moon, 0 to 1: how far through this time round the lands the tile `x` is (nothing at its start, full at the dragon; it
+    /// starts again pale the second time round). It is always night for her, and as the moon comes on it reddens and there are more
+    /// critters, quicker ones. Peek has none.
+    pub fn moon_at(&self, x: f32) -> f32 {
+        if self.who != 1 {
+            return 0.0;
+        }
+        // (counted as the lands are: one skipped, or a run that starts further on, is that much nearer the dragon)
+        (((x - self.org).max(0.0) / self.zone + (self.land0 + self.skip) as f32) / 7.0).clamp(0.0, 1.0)
+    }
+    pub fn moon(&self) -> f32 {
+        self.moon_at(self.p.x)
+    }
+
+    /// Akane's sword after a swing at nothing, 1 to 0: how much of the wait before she can swing again is left.
+    pub fn spent(&self) -> f32 {
+        if self.who == 1 && !self.p.swing_live && !self.p.swing_met && self.p.swing_cd > 0.0 {
+            (self.p.swing_cd / SWING_MISS).min(1.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// Whether there is something in her hands to swing: the dragon's bone, once Peek has picked it up; Akane's sword, always.
+    pub fn armed(&self) -> bool {
+        self.p.club || self.who == 1
+    }
+    /// Akane has the red katana (picked up where Peek would find a shark): her slash reaches far.
+    pub fn long_blade(&self) -> bool {
+        self.who == 1 && self.p.shark > 0.0
+    }
+
+    /// X, a click, the controller's X: a swing of the bone if she has it (Akane: a slash of her sword, always), else a bite if she is a shark.
     pub fn act(&mut self) {
-        if self.p.club {
+        if self.armed() {
             self.swing()
         } else {
             self.bite()
         }
     }
 
-    /// A swing of the dragon's bone: what it meets in front of her goes back where it came from (see `shots_step`).
+    /// A swing of the dragon's bone: what it meets in front of her goes back where it came from (see `shots_step`). Akane's sword is swung
+    /// the same way, and a critter it meets is gone as well (see `foes_step`).
     pub fn swing(&mut self) {
+        let armed = self.armed();
         let p = &mut self.p;
-        if self.state != PLAY || !p.club || p.swing_cd > 0.0 || p.grab > 0.0 {
+        if self.state != PLAY || !armed || p.swing_cd > 0.0 || p.grab > 0.0 {
             return;
         }
         p.swing = 0.0;
         p.swing_cd = 0.3;
+        p.swing_live = self.who == 1;
+        p.swing_met = false;
+        p.swing_rang = false;
         self.emit(Ev::Swing);
         self.snd(Snd::Swing);
     }
@@ -1145,6 +1220,19 @@ impl Game {
         self.emit(Ev::Save);
     }
 
+    /// Who runs, chosen on the title (once there is a choice).
+    pub fn pick(&mut self, who: u8) {
+        if self.state != TITLE || !self.unlocked || who > 1 || who == self.who {
+            return;
+        }
+        self.who = who;
+        self.snd(Snd::Start);
+        self.emit(Ev::Save);
+        // (the title's song is the meadow's, and Akane's meadow has its own; and her sky is the night's)
+        self.emit(Ev::Music);
+        self.nite = if who == 1 { 1.0 } else { 0.0 };
+    }
+
     /// A key went down: its name as X names it (`space`, `Return`, `Left`…), a letter in lower case.
     pub fn key_down(&mut self, k: &str) {
         match k {
@@ -1183,6 +1271,12 @@ impl Game {
             // (not on the cards that come up while she plays: a jump held as it comes would wave it away unread)
             if k == "space" && (self.state == TITLE || self.state == PAUSED) {
                 self.go();
+            }
+            // (on the title, left and right choose who runs)
+            match k {
+                "Left" | "a" => self.pick(0),
+                "Right" | "d" => self.pick(1),
+                _ => {}
             }
             return;
         }
@@ -1235,7 +1329,7 @@ impl Game {
                     self.p.buf = 0.1;
                 }
             }
-            if swing && self.p.club {
+            if swing && self.armed() {
                 self.p.dir = 1.0;
                 dir = 0.0;
                 self.swing();
@@ -1289,7 +1383,18 @@ impl Game {
                     ahead = true;
                 }
             }
-            if self.p.shark > 0.0 && self.foes.iter().any(|e| e.dead.is_none() && e.x > px && e.x - px < 1.7 && (e.y - py).abs() < 1.5) {
+            if self.who == 1 {
+                // (Akane: a slash at a critter as it comes within her sword's reach)
+                let near = if self.p.shark > 0.0 { 3.4 } else { 1.8 };
+                // (but not at a warded one, which she jumps as Peek does, unless she has the katana that cuts through)
+                let long = self.p.shark > 0.0;
+                if self.foes.iter().any(|e| e.dead.is_none() && (long || !e.ward) && e.x > px && e.x - px < near && (e.y - py).abs() < 1.5)
+                    && !self.foes.iter().any(|e| e.dead.is_none() && e.ward && !long && e.x > px && e.x - px < 1.9 && (e.y - py).abs() < 2.0)
+                {
+                    self.swing();
+                    ahead = false;
+                }
+            } else if self.p.shark > 0.0 && self.foes.iter().any(|e| e.dead.is_none() && e.x > px && e.x - px < 1.7 && (e.y - py).abs() < 1.5) {
                 self.bite();
                 ahead = false;
             }
@@ -1513,6 +1618,9 @@ impl Game {
 
     fn foes_step(&mut self, dt: f32, high: bool) {
         let (hw, ph) = self.size();
+        // Akane's slash, while it cuts: what is just in front of her (far in front, with the red katana) is gone
+        let slash = (self.who == 1 && self.p.swing < SWING_HIT).then(|| if self.p.shark > 0.0 { SLASH_FAR } else { SLASH_NEAR });
+        let mut rang = None;
         let mut i = self.foes.len();
         while i > 0 {
             i -= 1;
@@ -1553,6 +1661,24 @@ impl Game {
                 e.caught = true;
             }
             let (ex, ey) = (e.x, e.y);
+            let cut = slash.is_some_and(|far| reach > -0.4 && reach < hw + khw + far && ey < p.y + ph + 0.5 && ey + kh > p.y - 0.3);
+            if cut && e.ward && p.shark <= 0.0 {
+                // (warded: the sword rings off it, once a swing, and that swing has met nothing)
+                rang = Some((ex, ey + kh * 0.5));
+            } else if cut {
+                self.p.swing_met = true;
+                e.dead = Some(0.0);
+                e.gone = true;
+                self.stomps += 1;
+                // (a streak: each one cut down without her being hurt between is worth ten more than the last, up to a hundred)
+                self.combo += 1;
+                self.bonus += 10 * (self.combo.min(11) as i32 - 1);
+                self.sx = ex;
+                self.sy = ey + kh * 0.5;
+                self.emit(Ev::Boom);
+                self.snd(Snd::Boom);
+                continue;
+            }
             if e.caught {
                 // bitten: it goes as the jaws shut, wherever she is by then (till then it is in her mouth, and cannot hurt her)
                 if p.chomp < 0.22 {
@@ -1588,6 +1714,16 @@ impl Game {
                 } else if !self.hit(ex) {
                     return;
                 }
+            }
+        }
+        // (the sword rang off a ward: once a swing)
+        if let Some((x, y)) = rang {
+            if !self.p.swing_rang {
+                self.p.swing_rang = true;
+                self.sx = x;
+                self.sy = y;
+                self.snd(Snd::Crack);
+                self.shout("WARDED!  jump on it");
             }
         }
     }
@@ -1844,7 +1980,8 @@ impl Game {
     fn shots_step(&mut self, dt: f32) {
         let (hw, ph) = self.size();
         let (px, py, pdir) = (self.p.x, self.p.y, self.p.dir);
-        let swinging = self.p.club && self.p.swing < SWING_HIT;
+        let swinging = self.armed() && self.p.swing < SWING_HIT;
+        let far = if self.who == 1 { if self.p.shark > 0.0 { SLASH_BONE.1 } else { SLASH_BONE.0 } } else { 2.3 };
         let target = self.dragon.as_ref().map(Self::mouth);
         let cam = self.cam;
         let mut hit_from = None;
@@ -1908,10 +2045,11 @@ impl Game {
             if s.k == 1 || s.k == 2 {
                 // swung at, in front of her: back it goes
                 let reach = (s.x - px) * pdir;
-                if swinging && reach > -0.5 && reach < 2.3 && s.y > py - 0.6 && s.y < py + ph + 1.5 {
+                if swinging && reach > -0.5 && reach < far && s.y > py - 0.6 && s.y < py + ph + 1.5 {
                     let s = &mut self.shots[i];
                     s.k = 4;
                     s.spin = 1400.0;
+                    self.p.swing_met = true;
                     cracks.push((s.x, s.y));
                     continue;
                 }
@@ -1989,7 +2127,8 @@ impl Game {
                     _ => {
                         self.p.shark = SHARK_S;
                         self.snd(Snd::Shark);
-                        self.shout("SHARK!  X or click to bite");
+                        // (Akane: no shark, but a red katana, worn across her back, and her slash reaches far)
+                        self.shout(if self.who == 1 { "KATANA!  your slash reaches far" } else { "SHARK!  X or click to bite" });
                     }
                 }
                 self.emit(Ev::Power);
@@ -2010,7 +2149,7 @@ impl Game {
                     self.fish_n += 5;
                     self.emit(Ev::Gold);
                     self.snd(Snd::Gold);
-                    self.shout("GOLDEN FISH  +5");
+                    self.shout(if self.who == 1 { "SPIRIT FLAME  +5" } else { "GOLDEN FISH  +5" });
                 } else {
                     self.fish_n += 1;
                     self.snd(Snd::Fish(self.streak));
@@ -2049,6 +2188,11 @@ impl Game {
             if self.state != PLAY {
                 self.pad_a = g.a;
             }
+            if g.left || g.lx < -0.5 {
+                self.pick(0);
+            } else if g.right || g.lx > 0.5 {
+                self.pick(1);
+            }
         }
         if self.state != PLAY {
             return;
@@ -2080,6 +2224,16 @@ impl Game {
         p.chomp += dt;
         p.swing += dt;
         p.swing_cd = (p.swing_cd - dt).max(0.0);
+        // (Akane's cut is over: one that met something can be followed at once; one that met nothing leaves her open, and ends her streak)
+        if p.swing_live && p.swing >= SWING_HIT {
+            p.swing_live = false;
+            if p.swing_met {
+                p.swing_cd = 0.0;
+            } else {
+                p.swing_cd = SWING_MISS;
+                self.combo = 0;
+            }
+        }
         p.grab = (p.grab - dt).max(0.0);
         self.streak_t = (self.streak_t - dt).max(0.0);
         self.ground_things();
@@ -2151,7 +2305,8 @@ impl Game {
                 self.shout(format!("{} m", now * 100));
                 self.snd(Snd::Mark);
             }
-            self.nite = 0.5 - 0.5 * ((self.far - START) / 240.0 * std::f32::consts::TAU).cos();
+            // (for Akane it is always night)
+            self.nite = if self.who == 1 { 1.0 } else { 0.5 - 0.5 * ((self.far - START) / 240.0 * std::f32::consts::TAU).cos() };
         }
         self.extend();
         self.forget();
@@ -2217,7 +2372,7 @@ impl Game {
             self.next_item = START + 60.0;
             for (i, ex) in [START + 7.5, START + 10.5].into_iter().enumerate() {
                 let id = self.next_id();
-                self.foes.push(Foe { id, k: i as u8 + 1, x: ex, y: 2.0, base: 2.0, dir: -1.0, lo: ex - 0.6, hi: ex + 0.6, t: 0.0, land: 0, dead: None, gone: false, caught: false, fast: 1.0 });
+                self.foes.push(Foe { id, k: i as u8 + 1, x: ex, y: 2.0, base: 2.0, dir: -1.0, lo: ex - 0.6, hi: ex + 0.6, t: 0.0, land: 0, dead: None, gone: false, caught: false, fast: 1.0 , ward: false});
             }
         }
         if v == '4' {
@@ -2290,6 +2445,32 @@ mod tests {
             }
         }
         assert!(fires > 5, "it does still breathe fire ({fires} times)");
+    }
+
+    #[test]
+    fn akanes_swing_at_nothing_leaves_her_open_and_ends_her_streak() {
+        let mut g = Game::new(7);
+        g.who = 1;
+        g.key_down("Return");
+        assert_eq!(g.state, PLAY);
+        g.foes.clear();
+        g.combo = 3;
+        g.swing();
+        for _ in 0..20 {
+            g.frame(1.0 / 60.0, &Hands::default());
+            g.foes.clear();
+        }
+        assert_eq!(g.combo, 0, "a miss ends the streak");
+        assert!(g.spent() > 0.0, "and she waits");
+        let was = g.p.swing;
+        g.swing();
+        assert!(g.p.swing >= was, "no swing while she waits");
+        for _ in 0..40 {
+            g.frame(1.0 / 60.0, &Hands::default());
+            g.foes.clear();
+        }
+        g.swing();
+        assert_eq!(g.p.swing, 0.0, "and then she can again");
     }
 
     #[test]

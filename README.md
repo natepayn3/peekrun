@@ -7,6 +7,24 @@ bones. Peek picks up a bone lying in its arena and swings it (X or a click) to h
 bits. Then the run goes round again from the meadow, with half as many critters again and no stars, and beating the dragon a second time
 wins it. A clock over the view says how long the run has taken, and the fastest win is kept.
 
+Once the dragon has been beaten, Akane the oni (silver hair, black horns banded with red, a sword at her hip) can run in Peek's place:
+their pictures are on the title either side of the game's name, and a click, a tap or Left/Right chooses. She has a sword where Peek
+has teeth: X (or a click) slashes at any time, and a critter right in front of her is gone. There are no stars for her, and where Peek
+would find a shark she finds a red katana, worn across her back for a while, which makes her slash reach far. At the dragon she needs no
+bone: her sword sends its bones back, from close to (or from far, with the katana). Her meadow (and the title, while she is the
+one chosen) has a song of its own, Dark Sky; the other lands' songs are the same for both.
+
+Her world is her own in other ways. It is always night, and a blood moon comes on as she nears the dragon: it grows and reddens, the sky
+with it, and under it there are more critters (up to 60% more by the dragon, on top of the second round's), quicker (up to 20%), and red.
+Beaten, it is pale again for the second round. Each critter she cuts down without being hurt between is worth ten points more than the
+last (her streak, written under the count; up to a hundred more). She gathers spirit flames where Peek eats fish (red, the rare one blue),
+and red petals drift on the air in every land.
+
+Her sword has to be timed. A swing that meets a critter (or one of the dragon's bones) can be followed at once; a swing at nothing leaves
+her open for about half a second (the wait runs down under "slash" at the top left) and ends her streak. And under the blood moon some
+critters carry a ward, a pale ring round them (none at first, about a third by the dragon): the sword rings off those, and they have to be
+jumped on. The red katana cuts through wards.
+
 ## Build and run
 
     cargo build --release
@@ -18,10 +36,11 @@ menu entry; `./install.sh --remove` takes it away.
 
 ## Keys
 
-Left/Right or A/D run · Space, Up, W or Z jump (hold to jump higher) · X, F or a click bite, as a shark (or swing the dragon's bone) ·
+Left/Right or A/D run · Space, Up, W or Z jump (hold to jump higher) · X, F or a click bite, as a shark (or swing the dragon's bone;
+Akane: slash) ·
 P or Esc pause · R start over · M sound · Enter start · Q close. A game controller works too.
 
-The best score, the fastest win and easy mode are kept in `~/.local/share/peekrun/peekrun.json`.
+The best score, the fastest win, easy mode, whether the dragon has been beaten and who runs are kept in `~/.local/share/peekrun/peekrun.json`.
 
 ## In a browser
 
@@ -38,6 +57,7 @@ In the page's address, `?demo=0..9|b|e&land=0..5` makes the game play itself, an
 ## Tests (no window, no sound)
 
     peekrun --shot out.png [--at SECONDS] [--size WxH]    # with PEEK_DEMO=0..9 the game plays itself; b: at the dragon, e: the second time, nearly beaten
+                                                          # PEEK_WHO=1: Akane runs (and nothing is kept)
     peekrun --bench [FRAMES]
 
 ## Licence

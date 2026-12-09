@@ -55,6 +55,8 @@ fn b01(b: bool) -> f32 {
 /// The view as pixel graphics: how many pixels a tile is (three of them are 112: Peek, a tile and a half tall, is 56), and the whole view.
 pub const TILE_PX: f32 = 112.0 / 3.0;
 pub const VIEW_PX: (u32, u32) = (672, 374);
+/// How big each picture of who runs is on the title card (the sheet's pixels: make_sprites.py's CHIP).
+const CHIP: f32 = 48.0;
 
 /// Where things are in the window, and the colours of the world: everything the drawing needs to know.
 #[derive(Clone, Copy)]
@@ -104,6 +106,8 @@ pub enum Zone {
     Move,
     Go,
     Easy,
+    /// Who runs (0 Peek, 1 Akane): her picture on the title, once there is a choice.
+    Who(u8),
     View,
 }
 
@@ -179,7 +183,7 @@ impl Scene {
             bg: Spring::new(0.0, 140.0, 11.0), sk: Spring::quick(0.0), hlp: Spring::new(0.0, 200.0, 10.0), bng: Spring::new(0.0, 260.0, 9.0),
             chp: Spring::over(0.0, 0.26), sb: Spring::over(1.0, 0.52), bm: Spring::over(1.0, 0.7), easyk: Spring::lively(0.0), xh: Spring::quick(0.0),
             pill: Spring::calm(0.0), t_got: -1.0, t_gold: -1.0, t_power: -1.0, t_boom: -1.0, t_crack: -1.0, t_dhit: -1.0, t_slam: -1.0, t_crumble: -1.0, t_rise: -1.0, t_win: -1.0,
-            em: (0..24).map(|i| Emitter::new(i * 7 + 3)).collect(),
+            em: (0..25).map(|i| Emitter::new(i * 7 + 3)).collect(),
             hot: None, pressed: None, song: String::new(), song_t: 9.0, bare: false, touch: false, held: [false; 4], fps: None,
         }
     }
@@ -297,6 +301,9 @@ impl Scene {
         // the cave: dark, and red from below; the city: night, violet below; the wasteland: dust
         let sky_a = mix(mix(mix(sky_a0, hex(0x100810), 0.94 * bi[3]), hex(0x0a0524), 0.95 * bi[4]), hex(0x55493c), 0.9 * bi[5]);
         let sky_b = mix(mix(mix(mix(mix(sky_b0, hex(0xeef7ff), 0.45 * bi[1]), hex(0xffdca0), 0.45 * bi[2]), hex(0x54181a), 0.92 * bi[3]), hex(0x6a1a7c), 0.92 * bi[4]), hex(0xcdb083), 0.9 * bi[5]);
+        // (Akane's blood moon: the sky goes red as it comes on)
+        let blood = g.moon();
+        let (sky_a, sky_b) = (mix(sky_a, hex(0x2a0508), 0.55 * blood), mix(sky_b, hex(0x8a1626), 0.5 * blood));
         let grass = hex(0x63e6a0);
         let lavc = hex(0xff6a2a);
         let bunc = hex(0x9aa3b5); // the dust bunny
@@ -333,6 +340,11 @@ impl Scene {
         dot * (1.3 / dot).ceil().clamp(1.0, most)
     }
 
+    /// Where on the title card each of the two who can run is: Peek to the left of the game's name, Akane to its right.
+    fn who_at(ccx: f32, ccy: f32, cs: f32, who: u8) -> (f32, f32) {
+        (ccx + if who == 0 { -3.42 } else { 3.42 } * cs, ccy - 2.3 * cs)
+    }
+
     /// What is under the pointer.
     pub fn zone_at(&self, x: f32, y: f32, w: f32, h: f32, g: &Game) -> Option<Zone> {
         let k = self.k(w, h, g);
@@ -352,7 +364,15 @@ impl Scene {
         if g.state == TITLE && inside(ccx - 100.0 * u - 19.0 * u, ccy - 0.78 * cs, 44.0 * u, 28.0 * u) {
             return Some(Zone::Easy);
         }
-        if g.state == PLAY && (g.p.shark > 0.0 || g.p.club) && x >= k.fx0 && x < k.fx0 + k.fw && y >= k.fy0 && y < k.fy0 + k.fh {
+        if g.state == TITLE && g.unlocked {
+            for w in 0..2u8 {
+                let (wx, wy) = Self::who_at(ccx, ccy, cs, w);
+                if inside(wx, wy, CHIP * cs / TILE_PX + 6.0, CHIP * cs / TILE_PX + 6.0) {
+                    return Some(Zone::Who(w));
+                }
+            }
+        }
+        if g.state == PLAY && (g.p.shark > 0.0 || g.armed()) && x >= k.fx0 && x < k.fx0 + k.fw && y >= k.fy0 && y < k.fy0 + k.fh {
             return Some(Zone::View);
         }
         if !self.bare && y < k.top {
@@ -392,7 +412,7 @@ impl Scene {
         if near(4, 19.0) {
             return Some(Pad::Pause);
         }
-        if (g.p.shark > 0.0 || g.p.club) && near(3, 36.0) {
+        if (g.p.shark > 0.0 || g.armed()) && near(3, 36.0) {
             return Some(Pad::Bite);
         }
         if x < w * 0.4 {
@@ -485,7 +505,11 @@ impl Scene {
         }
         //  (a fish eaten: the count hops, by whole pixels)
         let hop = ((0.03 * self.fpop.x).clamp(-0.2, 0.4) * 8.0).round() * dot;
-        pic(c, fx0 + fw - 2.7 * cs, fy0 + 0.6 * cs - hop, [0.0, 858.0, 34.0, 22.0]);
+        //  (Akane gathers flames, not fish; and under them her streak, while she has one)
+        pic(c, fx0 + fw - 2.7 * cs, fy0 + 0.6 * cs - hop, if g.who == 1 { crate::atlas::A_FLAME[((time * 8.0) as usize) % 4] } else { [0.0, 858.0, 34.0, 22.0] });
+        if g.who == 1 && g.combo >= 2 {
+            c.text(&format!("streak ×{}", g.combo), fx0 + fw - 0.55 * cs, fy0 + 1.3 * cs, TextOpts { outline: Some((2.5 * u, dark)), ..t(14.0 * u, 800, 1.0, hex(0xff6a76)) });
+        }
         c.text(&g.fish_n.to_string(), fx0 + fw - 1.95 * cs, fy0 + 0.6 * cs - hop, TextOpts { outline: Some((3.0 * u, dark)), ..t(21.0 * u, 800, 0.0, WHITE) });
         //  what she has picked up, and how long it lasts: a row each, under the hearts
         let (big, star, shark) = (g.p.big > 0.0, g.p.star > 0.0, g.p.shark > 0.0);
@@ -503,7 +527,21 @@ impl Scene {
             pic(c, fx0 + 0.62 * cs, fy0 + (1.31 + 0.46 * hbs) * cs, [124.0, 2180.0, 16.0, 16.0]);
             bar(c, hbs, g.start(), k.goldc);
         }
-        if shark {
+        if g.who == 1 {
+            //  Akane: her sword, always there to slash with; and with the red katana, how long it lasts
+            let y = fy0 + (1.31 + 0.46 * hbk) * cs;
+            pic(c, fx0 + 0.62 * cs, y, crate::atlas::A_SMALL[0]);
+            if shark {
+                bar(c, hbk, g.sharkt(), hex(0xff3b4a));
+                c.text(if touch { "tap  long slash" } else { "X or click  long slash" }, fx0 + 2.6 * cs, y, TextOpts { outline: Some((2.5 * u, dark)), ..t(12.0 * u, 800, 0.0, WHITE.o(1.0 - 0.65 * g.spent())) });
+            } else {
+                c.text(if touch { "tap  slash" } else { "X or click  slash" }, fx0 + 0.95 * cs, y, TextOpts { outline: Some((2.5 * u, dark)), ..t(12.0 * u, 800, 0.0, WHITE.o(1.0 - 0.65 * g.spent())) });
+            }
+            //  (a swing at nothing: the wait before the next, running down under the words)
+            if g.spent() > 0.0 {
+                c.rect(fx0 + 0.95 * cs, y + 0.2 * cs, 1.6 * cs * g.spent(), 3.0 * u, 1.5 * u, hex(0xff6a76));
+            }
+        } else if shark {
             pic(c, fx0 + 0.62 * cs, fy0 + (1.31 + 0.46 * hbk) * cs, [140.0, 2180.0, 16.0, 16.0]);
             bar(c, hbk, g.sharkt(), hex(0x6fb7e8));
             c.text(if touch { "tap  bite" } else { "X or click  bite" }, fx0 + 2.6 * cs, fy0 + (1.31 + 0.46 * hbk) * cs, TextOpts { outline: Some((2.5 * u, dark)), ..t(12.0 * u, 800, 0.0, WHITE) });
@@ -598,7 +636,20 @@ impl Scene {
                     c.text("PEEK RUN", ccx, ty + 4.0 * u, TextOpts { outline: Some((grow, shc.o(o))), letter_dy: Some(&wave), ..t(ts, 800, 0.5, shc.o(0.0)) });
                 }
                 c.text("PEEK RUN", ccx, ty, TextOpts { size: ts, weight: 800, ax: 0.5, paint: Paint::Linear([ccx - 3.0 * cs, 0.0], [ccx + 3.0 * cs, 0.0], &[(0.0, k.fishc), (0.5, k.goldc), (1.0, k.grass)]), outline: Some((2.5 * u, dark_out)), letter_dy: Some(&wave) });
-                c.text("an endless run, for fish", ccx, ccy - 1.35 * cs, t(13.5 * u, 600, 0.5, k.wtx.o(0.8)));
+                if g.unlocked {
+                    //  the dragon has been beaten: who runs is to choose, Peek or Akane, each a picture beside the name (the one chosen lit)
+                    c.text(if touch { "choose who runs" } else { "← → choose who runs" }, ccx, ccy - 1.35 * cs, t(13.5 * u, 600, 0.5, k.wtx.o(0.8)));
+                    for w in 0..2u8 {
+                        let (wx, wy) = Self::who_at(ccx, ccy, cs, w);
+                        let lit = g.who == w;
+                        //  (lit while the pointer is on her, too)
+                        let lit_pic = lit || self.hot == Some(Zone::Who(w));
+                        pic(c, wx, wy - jy, crate::atlas::WHO_CHIP[w as usize * 2 + lit_pic as usize]);
+                        c.text(["Peek", "Akane"][w as usize], wx, wy + 0.86 * cs, t(12.5 * u, if lit { 800 } else { 600 }, 0.5, k.wtx.o(if lit { 1.0 } else { 0.6 })));
+                    }
+                } else {
+                    c.text("an endless run, for fish", ccx, ccy - 1.35 * cs, t(13.5 * u, 600, 0.5, k.wtx.o(0.8)));
+                }
             }
             if state == 2 || state == OVER {
                 let still = state == OVER;
@@ -642,7 +693,7 @@ impl Scene {
             for r in 0..if won { 0 } else { 4 } {
                 let y = ccy + (1.2 + r as f32 * 0.5) * cs;
                 c.text(pk(r, if touch { ["the arrows", "the up arrow", "hold it", "the jaws"] } else { ["← →", "Space", "hold it", "X or click"] }), ccx - 0.5 * cs, y, t(12.5 * u, 800, 1.0, k.wtx));
-                c.text(pk(r, ["run", "jump: over a critter, or onto it", "to jump higher", "bite as a shark, or swing a bone"]), ccx - 0.2 * cs, y, t(12.5 * u, 500, 0.0, k.wtx.o(0.82)));
+                c.text(pk(r, ["run", "jump: over a critter, or onto it", "to jump higher", if g.who == 1 { "slash with her sword" } else { "bite as a shark, or swing a bone" }]), ccx - 0.2 * cs, y, t(12.5 * u, 500, 0.0, k.wtx.o(0.82)));
             }
             c.pop();
             c.pop_alpha();
@@ -674,7 +725,7 @@ impl Scene {
             if playing {
                 // left, right, jump, and bite when she has something to bite or swing with: each lit while it is held
                 for i in 0..4 {
-                    if i < 3 || g.p.shark > 0.0 || g.p.club {
+                    if i < 3 || g.p.shark > 0.0 || g.armed() {
                         piece(at[i].0, at[i].1, i as f32 * 60.0, if self.held[i] { 2442.0 } else { 2382.0 }, 60.0, 60.0);
                     }
                 }
@@ -732,7 +783,7 @@ impl Scene {
         let pop = (since * 2.5).clamp(0.0, 1.0);
         let grow = 1.0 + 0.6 * (1.0 - pop) * (1.0 - pop);
         let wave = |n: usize| 6.0 * u * sd(time * 220.0 - n as f32 * 45.0);
-        let (title, sub) = if g.state == VICTORY { ("VICTORY!", "the Bone Dragon falls to bits") } else { ("YOU WIN!", "the Bone Dragon is dust, for good") };
+        let (title, sub) = if g.state == VICTORY { ("VICTORY!", if g.who == 1 { "the Bone Dragon is cut to pieces" } else { "the Bone Dragon falls to bits" }) } else { ("YOU WIN!", "the Bone Dragon is dust, for good") };
         let ts = 66.0 * u * grow;
         for (w, o) in [(16.0 * u, 0.1), (9.0 * u, 0.16), (4.0 * u, 0.24)] {
             c.text(title, ccx, ry + 5.0 * u, TextOpts { outline: Some((w, BLACK.o(o))), letter_dy: Some(&wave), ..t(ts, 800, 0.5, BLACK.o(0.0)) });
@@ -742,6 +793,10 @@ impl Scene {
         c.text(&format!("time  {}", clock_text(g.clock)), ccx, ccy - 0.78 * cs, TextOpts { outline: Some((3.0 * u, dark)), ..t(19.0 * u, 800, 0.5, gold) });
         if g.state == VICTORY {
             c.text("next: the meadow again, with more critters, and no stars", ccx, ccy + 1.25 * cs, TextOpts { outline: Some((2.5 * u, dark)), ..t(12.5 * u, 600, 0.5, WHITE.o(0.9)) });
+            if g.new_who {
+                //  (the first time ever: there is someone new to run)
+                c.text("Akane the oni will run for you now: choose her on the title", ccx, ccy + 1.75 * cs, TextOpts { outline: Some((2.5 * u, dark)), ..t(12.5 * u, 800, 0.5, gold) });
+            }
         } else {
             c.text(&g.final_text, ccx, ccy + 1.25 * cs, TextOpts { outline: Some((2.5 * u, dark)), ..t(14.0 * u, 700, 0.5, WHITE) });
             let line = if g.newbest_time { "a new best time!".to_string() } else { format!("best time {}", clock_text(g.best_time)) };

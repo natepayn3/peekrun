@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Draws peek.png, Peek's sheet of pictures for Peek Run: a pixel-art cat girl in a sailor uniform, 48 x 66 pixels a picture, 48 x 66 pixels a picture.
+(And Akane's, the oni who can run in her place once the dragon is beaten: the same poses and faces, among the world's pictures: see `use`.)
 
 Five poses across (0 standing, 1 and 2 running, 3 rising, 4 falling) and ten rows down: her face as it is, happy (a fish), hurt; then as a shark
 (a shark's hood with a fin and teeth round her face, a shark's tail), and the shark biting (her mouth wide and full of teeth); then the same five
@@ -31,6 +32,31 @@ C = {
     "shark": "#6f93b5", "shark_d": "#557a9c", "shark_dd": "#44627f", "shark_l": "#8fb0cd", "belly": "#d6e8f5",
 }
 OUTLINE = "#5a2440"        # a dark rose, not black: softer round pastel colours
+
+#  The other girl, Akane, an oni: silver hair cut to her jaw, red eyes, two black horns banded with red, black armour lit with red, and a sword
+#  in its scabbard at her hip. She is drawn by the same parts as Peek, pose for pose, in her own colours: the names Peek's parts use, and a
+#  few of her own. `use` says which of the two is being drawn.
+PEEK_C, PEEK_OUTLINE = dict(C), OUTLINE
+ONI_C = dict(C, **{
+    "hair_m": "#a5b2d9", "hair": "#bcc7e6", "hair_d": "#8b99c6", "hair_dd": "#5f6d9e", "hair_l": "#e6ecfb", "hair_ll": "#ffffff",
+    "skin": "#ffe9dd", "skin_d": "#f0c0ad", "blush": "#ffb4b0", "blush_l": "#ffd3cd",
+    "lash": "#2a1626", "iris_d": "#7a0c1c", "iris": "#d81f34", "iris_l": "#ff7466", "pupil": "#3a0512",
+    "mouth": "#b8405a", "mouth_in": "#7c1830",
+    "navy": "#2e3040", "navy_d": "#1d1e2a", "navy_l": "#ff3b4a",            # her skirt: black plates, a red hem
+    "suit": "#2a2c3c", "arm": "#41455a", "arm_d": "#1d1e2a", "arm_l": "#6a6f8a",
+    "glow": "#ff3b4a", "glow_l": "#ff9a8c", "gold": "#f2c230", "horn": "#22232e", "horn_l": "#4c4f64", "boot": "#484c62",
+})
+ONI_OUTLINE = "#1a1422"
+WHO = "peek"
+
+
+def use(who):
+    """Who is drawn from here on: "peek" or "oni"."""
+    global WHO, OUTLINE
+    WHO = who
+    C.clear()
+    C.update(ONI_C if who == "oni" else PEEK_C)
+    OUTLINE = ONI_OUTLINE if who == "oni" else PEEK_OUTLINE
 
 
 def rgb(name):
@@ -186,9 +212,86 @@ def tail(p, pts, shark):
     p.px(ex, ey, "white")
 
 
+#  Akane's sword, in its scabbard behind her hip: where its tip is in each pose (it swings as she moves, as Peek's tail does).
+SHEATH = {"stand": (4, 59), "run_a": (0, 52), "run_b": (2, 56), "rise": (5, 62), "fall": (1, 45), "wind": (3, 58), "hit": (1, 46), "through": (2, 54)}
+
+
+def scabbard(p, name, dy):
+    """The scabbard: black, a light along its top, a red cord round it and a gold cap on its tip."""
+    k = 0
+    pts = [(21, 49 + dy), SHEATH[name]]
+    pts[1] = (pts[1][0], pts[1][1] + dy)
+    p.limb(pts, "arm_d", 3)
+    (x0, y0), (x1, y1) = pts
+    n = math.hypot(x1 - x0, y1 - y0)
+    ux, uy = (x1 - x0) / n, (y1 - y0) / n
+    k = 0.2
+    while k < 0.86:                                               # the light: on its upper side
+        x, y = along(pts, k)
+        p.px(x + uy * 1.0, y - ux * 1.0 if ux < 0 else y + ux * 1.0, "arm_l")
+        k += 0.5 / n
+    x, y = along(pts, 0.45)
+    for j in (-1, 0, 1):
+        p.px(x - uy * j, y + ux * j, "glow")
+    p.blob(x1, y1, 1.5, "gold")
+
+
+def hilt(p, dy):
+    """And its hilt, out in front of her other hip: a guard, and a grip bound in gold and black."""
+    p.limb([(28, 47.5 + dy), (36, 44.5 + dy)], "horn", 2)
+    for k in (0.3, 0.62, 0.94):
+        x, y = along([(28, 47.5 + dy), (36, 44.5 + dy)], k)
+        p.px(x, y, "gold")
+        p.px(x, y + 1, "gold")
+    p.line([(28, 45 + dy), (28, 49 + dy)], "arm_l")
+
+
 def back_hair(p, dy, sway=0):
     """The hair behind her: to her shoulders, a lock down each side with its end turning in, and what shows beside her neck. `sway` blows the
     ends back as she runs."""
+    if WHO == "oni":
+        #  her pony tail: a small one, tied high at the back with a red band, seen past the side of her head; its end blows back as she runs
+        tie = (9, 12 + dy)
+        sw = max(-1.2, min(sway, 1.2))                                     # (it is short: it does not fly as far as the rest)
+        pony = [tie, (5 - sw * 0.5, 9.5 + dy), (1.5 - sw * 1.2, 12 + dy), (0.5 - sw * 2, 19 + dy), (2 - sw * 2.6, 26 + dy)]
+        n = 56
+        fat = lambda t: 1.2 + 1.2 * min(t / 0.25, 1) - 1.6 * max((t - 0.45) / 0.55, 0)
+        for k in range(n + 1):
+            x, y = along(pony, k / n)
+            p.blob(x, y, fat(k / n), "hair")
+        for k in range(8, n + 1):
+            x, y = along(pony, k / n)
+            p.blob(x + 0.9, y + 0.6, fat(k / n) * 0.5, "hair_d")
+        for k in range(6, 34, 2):
+            x, y = along(pony, k / n)
+            p.px(x - 1, y - fat(k / n) * 0.55, "hair_l")
+        p.rect(7, 10 + dy, 8, 13 + dy, "glow")
+        p.px(7, 10 + dy, "glow_l")
+        #  the rest is short, above her shoulders, and cut in layers, each a shade lighter than the one under it and ending in points of
+        #  its own: behind her neck the nape of it, in shade; over that a lock down each side to just above her shoulders; over those a
+        #  shorter layer, in two points; (and, drawn with her head, the shortest: a lock beside each cheek, to her jaw). It blows back as she runs
+        back = [(13, 30 + dy), (34, 30 + dy), (35 - sway, 36 + dy), (31 - sway * 1.4, 39 + dy), (27 - sway * 1.2, 37 + dy),
+                (23.5 - sway * 1.4, 39.5 + dy), (20 - sway * 1.2, 37 + dy), (16 - sway * 1.4, 39 + dy), (12 - sway, 36 + dy)]
+        p.poly(back, "hair_d")
+        for s in (-1, 1):
+            cx = 23.5 + s * 13.5
+            lock = [(cx - s * 4, 20 + dy), (cx + s * 3.5, 20 + dy), (cx + s * 4.5 - sway * 0.6, 30 + dy), (cx + s * 4.5 - sway, 35 + dy),
+                    (cx + s * 3 - sway * 1.5, 38.5 + dy), (cx + s * 0.5 - sway * 1.8, 40 + dy), (cx - s * 2 - sway * 1.4, 37 + dy),
+                    (cx - s * 3 - sway * 0.6, 33 + dy)]
+            p.poly(lock, "hair_m")
+            p.line([(cx - s * 1 - sway * 1.2, 35 + dy), (cx - s * 0.5 - sway * 1.6, 38 + dy)], "hair_d")
+            p.line([(cx + s * 3 - sway * 0.9, 34 + dy), (cx + s * 2.5 - sway * 1.4, 37 + dy)], "hair")
+        for s in (-1, 1):
+            cx = 23.5 + s * 13.5
+            #  (the shadow the shorter layer casts on the one under it, then the layer itself)
+            for lift, col in ((1.4, "hair_d"), (0, "hair")):
+                layer = [(cx - s * 4, 20 + dy), (cx + s * 4, 20 + dy), (cx + s * 6 - sway * 0.4, 28 + dy), (cx + s * 7 - sway * 0.8, 34 + dy + lift),
+                         (cx + s * 3.5 - sway * 0.6, 31 + dy + lift), (cx + s * 1.5 - sway, 36 + dy + lift), (cx - s * 1 - sway * 0.6, 32 + dy + lift),
+                         (cx - s * 3 - sway * 0.3, 30 + dy)]
+                p.poly(layer, col)
+            p.line([(cx + s * 4.5 - sway * 0.3, 24 + dy), (cx + s * 5.5 - sway * 0.6, 32 + dy)], "hair_l")
+            p.line([(cx + s * 1 - sway * 0.4, 28 + dy), (cx + s * 1.5 - sway * 0.8, 34 + dy)], "hair_d")
+        return
     for s in (-1, 1):
         cx = 23.5 + s * 13.5
         lock = [(cx - s * 4, 20 + dy), (cx + s * 3.5, 20 + dy), (cx + s * 4.5 - sway, 33 + dy), (cx + s * 4 - sway * 1.5, 40 + dy),
@@ -204,6 +307,18 @@ def back_hair(p, dy, sway=0):
 
 def leg(p, pts, toe=1, shark=False):
     """A leg from the hip down: bare at the top, a white sock with a navy band, and a shoe (its toe to the side `toe`)."""
+    if WHO == "oni":
+        #  hers: black, in shade down its far side, a plate on the knee, and a boot with a pale toe
+        p.limb(pts, "suit", 4)
+        p.limb([(x + 1.5, y) for x, y in part(pts, 0.15, 1)], "arm_d", 1)
+        p.limb(part(pts, 0.42, 0.62), "arm_l", 3)
+        x, y = pts[-1]
+        x, y = round(x), round(y)
+        p.rect(x - 2, y - 1, x + 2 + toe, y + 1, "boot")
+        p.rect(x - 2, y + 1, x + 2 + toe, y + 1, "arm_d")
+        p.px(x + toe, y - 1, "hair")
+        p.px(x + toe, y, "hair_d")
+        return
     p.limb(pts, "skin", 4)
     p.limb(part(pts, 0.3, 1), "shirt", 4)
     p.limb([(x + 1.5, y) for x, y in part(pts, 0.45, 1)], "shirt_d", 1)
@@ -222,6 +337,17 @@ def leg(p, pts, toe=1, shark=False):
 
 def arm(p, pts):
     """An arm from the shoulder: a short white sleeve with a navy cuff, then her arm, and a cat's paw for a hand: a white mitt, a pink pad."""
+    if WHO == "oni":
+        #  hers: armour to the wrist, a plate on the shoulder with a red light in it, and a black glove
+        p.limb(pts, "arm", 3)
+        p.limb(part(pts, 0, 0.34), "arm_l", 5)
+        sx, sy = along(pts, 0.16)
+        p.px(sx, sy, "glow")
+        p.limb(part(pts, 0.8, 1), "horn", 4)
+        wx, wy = along(pts, 0.72)
+        p.px(wx, wy, "glow")
+        p.px(wx + 1, wy, "glow")
+        return
     p.limb(pts, "skin", 3)
     p.limb(part(pts, 0.78, 1), "white", 5)
     hx, hy = pts[-1]
@@ -243,6 +369,8 @@ def arm(p, pts):
 def body(p, dy, skirt=0, lift=0):
     """Her neck, shirt, collar, ribbon and skirt. `skirt` widens the skirt (as she falls), `lift` raises its hem."""
     p.rect(21, 35 + dy, 26, 37 + dy, "skin_d")
+    if WHO == "oni":
+        return armour(p, dy, skirt, lift)
     #  the shirt, in shade down its far side and under the collar
     p.poly([(17, 37 + dy), (30, 37 + dy), (31, 46 + dy), (16, 46 + dy)], "shirt")
     p.line([(30, 39 + dy), (31, 46 + dy)], "shirt_d")
@@ -276,6 +404,30 @@ def body(p, dy, skirt=0, lift=0):
     p.line([(kx + 2, ky + 1), (kx + 2, ky + 3)], "red_d")
     p.rect(kx, ky - 1, kx + 1, ky + 1, "red_d")
     p.px(kx, ky - 1, "red")
+    pleats(p, dy, skirt, lift)
+
+
+def armour(p, dy, skirt, lift):
+    """Akane's: a black cuirass with a high collar, a lighter plate across the chest, red lights in it, the sword's hilt at her hip, a skirt of
+    plates with a red hem and a gold buckle."""
+    p.poly([(17, 37 + dy), (30, 37 + dy), (31, 46 + dy), (16, 46 + dy)], "suit")
+    p.line([(30, 39 + dy), (31, 46 + dy)], "arm_d")
+    p.poly([(17, 38 + dy), (30, 38 + dy), (29, 42 + dy), (18, 42 + dy)], "arm")
+    p.line([(18, 38 + dy), (29, 38 + dy)], "arm_l")
+    p.rect(20, 36 + dy, 27, 38 + dy, "arm_d")
+    p.line([(21, 36 + dy), (26, 36 + dy)], "arm_l")
+    #  the lights: one at her throat, and a slit each side of her chest
+    p.rect(23, 39 + dy, 24, 41 + dy, "glow")
+    p.px(23, 39 + dy, "glow_l")
+    p.line([(18, 41 + dy), (20, 40 + dy)], "glow")
+    p.line([(29, 41 + dy), (27, 40 + dy)], "glow")
+    p.line([(18, 44 + dy), (29, 44 + dy)], "arm_d")
+    hilt(p, dy)
+    pleats(p, dy, skirt, lift)
+    p.rect(23, 46 + dy, 24, 47 + dy, "gold")
+
+
+def pleats(p, dy, skirt, lift):
     #  the skirt: pleated, wider at the hem, a pale line near it
     top, hem = 46 + dy, 52 + dy - lift
     w0, w1 = 7.5, 11.5 + skirt
@@ -301,7 +453,7 @@ def body(p, dy, skirt=0, lift=0):
 def head(p, dy, face, shark):
     hy = dy
     cx = 23.5
-    if not shark:
+    if not shark and WHO != "oni":
         #  her ears, a cat's, and what says so first: big, wide apart and pointed, pink inside with tufts of white fluff
         for s in (-1, 1):
             ex = cx + s * 11.5
@@ -361,7 +513,13 @@ def head(p, dy, face, shark):
         y = 20 + hy + 14.4 * math.sin(math.radians(a))
         if p.get(round(x), round(y)) == rgb("hair"):
             p.px(x, y, "hair_d")
-    if shark:
+    if WHO == "oni":
+        if shark:
+            hood(p, hy)
+        else:
+            depth(p, hy)
+        horns(p, hy, shark)
+    elif shark:
         hood(p, hy)
     else:
         #  a lock of hair standing up on her crown
@@ -378,6 +536,110 @@ def head(p, dy, face, shark):
         p.rect(bx, by - 1, bx + 1, by + 1, "red_d")
         p.px(bx, by - 1, "red_l")
     features(p, hy, face, shark)
+
+
+def depth(p, hy):
+    """Akane's hair, so that it is not flat: silver shows little shade, so it is given more. Strands down the locks beside her face, a
+    second, broken band of light lower on the crown, the tips of her fringe dark, and the cut edge of it all in shade."""
+    cx = 23.5
+    hair = rgb("hair")
+    #  the shortest layer: a lock beside each cheek, to her jaw, pointed, the face in its shade
+    for s in (-1, 1):
+        x0 = cx + s * 12.5
+        p.poly([(x0 + s * 1.5, 18 + hy), (x0 - s * 1.5, 18 + hy), (x0 - s * 1.8, 27 + hy), (x0 - s * 0.5, 33 + hy), (x0 + s * 1.5, 28 + hy)], "hair")
+        p.line([(x0 - s * 2.6, 22 + hy), (x0 - s * 2.6, 27 + hy), (x0 - s * 1.4, 32 + hy)], "skin_d")
+        p.line([(x0 - s * 1.8, 20 + hy), (x0 - s * 1.8, 27 + hy), (x0 - s * 0.5, 33 + hy)], "hair_d")
+    #  and the layers on her head: two rows of points each side, a line of shade under each and light on it
+    for s in (-1, 1):
+        for row, (y0, reach) in enumerate(((19, 4), (25, 5))):
+            for n in range(reach):
+                x = round(cx + s * (15.5 - n))
+                y = y0 + hy + (n % 3) - row
+                if p.get(x, y) == hair:
+                    p.px(x, y, "hair_d")
+                    if p.get(x, y - 1) == hair:
+                        p.px(x, y - 1, "hair_l")
+    for x in (9, 38):                                                # strands, down each side
+        for y in range(19 + hy, 35 + hy):
+            if p.get(x, y) == hair and (y + x) % 5 != 0:
+                p.px(x, y, "hair_d")
+    for x in (10, 37):
+        for y in range(21 + hy, 33 + hy):
+            if p.get(x, y) == hair and y % 4 == 1:
+                p.px(x, y, "hair_l")
+    for x in range(13, 35):                                          # the lower band of light
+        y = round(14.5 + hy + ((x - cx) / 12) ** 2 * 3)
+        if x % 4 in (0, 1) and p.get(x, y) == hair:
+            p.px(x, y, "hair_l")
+    for x in range(8, 40):                                           # the tips of the fringe, and the foot of every lock
+        for y in range(16 + hy, 40 + hy):
+            c, under = p.get(x, y), p.get(x, y + 1)
+            if c == rgb("hair_d") and under == rgb("skin_d"):
+                p.px(x, y, "hair_dd")
+    for x in range(-6, 52):
+        for y in range(8 + hy, 52 + hy):
+            if p.get(x, y) == hair and p.get(x, y + 1)[3] == 0:
+                p.px(x, y, "hair_d")
+    #  the crown, darker behind the parting
+    for x, y in ((22, 7), (23, 7), (24, 8), (23, 8), (25, 7)):
+        if p.get(x, y + hy) == hair:
+            p.px(x, y + hy, "hair_d")
+
+
+def katana(turn, frame=112, k=1.0, mid=0):
+    """Akane's sword, drawn: `turn` degrees round (0 is straight up), the point `mid` along it from its guard in the middle of the picture
+    (0: where she holds it), `k` its size. A grip bound in black and gold, a gold guard, and a long blade, bowed a little, that burns red:
+    dark at its back, bright along its edge."""
+    im = Image.new("RGBA", (frame, frame), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    a = math.radians(turn)
+    ux, uy = math.sin(a), -math.cos(a)
+    nx, ny = -uy, ux
+    c = frame / 2 - 0.5
+    at = lambda s, t: (c + (ux * (s - mid) + nx * t) * k, c + (uy * (s - mid) + ny * t) * k)
+    wide = lambda w: max(1, round(w * k))
+    bow = lambda s: -0.0028 * (s - 6) ** 2
+    blade = [(s, bow(s)) for s in range(6, 45, 3)]
+    d.line([at(s, t) for s, t in blade], fill=rgb("#8a0f1e"), width=wide(5), joint="curve")
+    d.polygon([at(44, bow(44) - 2.4), at(51, bow(51) - 2.6), at(44, bow(44) + 2.6)], fill=rgb("#8a0f1e"))       # its point
+    d.line([at(s, t + 0.7) for s, t in blade] + [at(47, bow(47) - 0.6)], fill=rgb("#ff3b4a"), width=wide(3), joint="curve")
+    if k > 0.6:
+        d.line([at(s, t + 1.6) for s, t in blade[1:-1]], fill=rgb("#ffb3a6"), width=1)
+        d.line([at(s, t + 0.4) for s, t in blade[2:6]], fill=rgb("#fff0ea"), width=1)
+    d.line([at(-10, 0), at(4, 0)], fill=rgb("#22232e"), width=wide(4))
+    for s in (-8, -4.5, -1, 2.5):
+        x, y = at(s, 0)
+        r = max(0.5, 1.0 * k)
+        d.ellipse([x - r, y - r, x + r, y + r], fill=rgb("#f2c230"))
+    d.line([at(5, -4.2), at(5, 4.2)], fill=rgb("#f2c230"), width=wide(2))
+    return edged(im, "#1a1422")
+
+
+def horns(p, hy, shark):
+    """Akane's horns: one each side of her brow, standing nearly straight up to a point (leaning out only a little), black with a light down the inner side and two red bands;
+    a clip of black metal with a red light at the foot of each, and another in her hair. (Through a shark's hood they stand as they are,
+    without the clips.)"""
+    cx = 23.5
+    foot, tip = (9 if shark else 12) + hy, -4 + hy
+    for s in (-1, 1):
+        bx = cx + s * 9
+        for y in range(foot, tip - 1, -1):
+            t = (foot - y) / (foot - tip)
+            mid = bx + s * 2.2 * t ** 1.5
+            half = 2.7 * (1 - t) ** 0.8 + 0.35
+            x0, x1 = round(mid - half), round(mid + half)
+            for x in range(x0, x1 + 1):
+                p.px(x, y, "glow" if foot - y in (5, 9) else "horn")
+            if x1 > x0 and p.get(x0 if s > 0 else x1, y) == rgb("horn"):
+                p.px(x0 if s > 0 else x1, y, "horn_l")
+        if not shark:
+            p.rect(round(bx - 3.5), foot - 1, round(bx + 3.5), foot + 1, "arm_l")
+            p.rect(round(bx - 3.5), foot + 1, round(bx + 3.5), foot + 1, "arm_d")
+            p.rect(round(bx - 0.5), foot - 1, round(bx + 0.5), foot, "glow")
+    if not shark:
+        p.rect(37, 15 + hy, 39, 18 + hy, "horn")
+        p.px(38, 16 + hy, "glow")
+        p.px(37, 15 + hy, "horn_l")
 
 
 def hood(p, hy):
@@ -576,7 +838,10 @@ def picture(pose, face="plain", shark=False):
     small = lambda x, y: (23.5 + (x - 23.5) * 0.86 * turn + lean * (62 - y) / 23, CH - (CH - y) * BODY)
     legs = lambda x, y: (23.5 + (x - 23.5) * 0.86, CH - (CH - y) * BODY)
     p.tf = legs
-    tail(p, [(x, y + dy) for x, y in pose["tail"]], shark)
+    if WHO == "oni" and not shark:
+        scabbard(p, pose["name"], dy)
+    else:
+        tail(p, [(x, y + dy) for x, y in pose["tail"]], shark)
     p.tf = lambda x, y: (x + lean * 1.15, y + TOP if y < 20 else 20 + TOP + (y - 20) * 0.72)
     back_hair(p, dy, pose["sway"])
     p.tf = legs
@@ -760,6 +1025,26 @@ def fish(col, dark, belly, line, wide, wag):
             if im.getpixel((x, y))[3] == 0 and any(im.getpixel((x + dx, y + dy))[3] for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)) if 0 <= x + dx < FW and 0 <= y + dy < FH):
                 out.putpixel((x, y), rgb(line))
     return out
+
+
+def flame(gold, step):
+    """What Akane gathers where Peek eats fish: a spirit's flame, the size of a fish's picture, flickering (four pictures: its tip leans one
+    way, stands, leans the other, stands). Red, its heart pale; the rare one (Peek's golden fish) blue and white. Two small eyes in it."""
+    im = Image.new("RGBA", (FW, FH), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    out_c, mid_c, core_c, line = ("#4aa8ff", "#a6dcff", "#ffffff", "#123a6e") if gold else ("#ff3b4a", "#ff8a5a", "#fff0c0", "#5a0f1c")
+    lean = (-2.5, 0, 2.5, 0)[step]
+    tall = (0, 1, 0, -1)[step]
+    cx = 16.5
+    d.ellipse([cx - 6.5, 8, cx + 6.5, 20], fill=rgb(out_c))
+    d.polygon([(cx - 5.5, 12), (cx + lean, 1 - tall), (cx + 5.5, 12)], fill=rgb(out_c))
+    d.ellipse([cx - 4, 11, cx + 4, 19.5], fill=rgb(mid_c))
+    d.polygon([(cx - 3, 13), (cx + lean * 0.6, 6 - tall), (cx + 3, 13)], fill=rgb(mid_c))
+    d.ellipse([cx - 2, 14.5, cx + 2, 19], fill=rgb(core_c))
+    d.point([(cx - 2.5, 13), (cx + 2.5, 13)], fill=rgb(line))
+    #  (a spark thrown off it)
+    d.point([(cx + (7 if step % 2 else -8), 5 + step)], fill=rgb(mid_c))
+    return edged(im, line)
 
 
 #  The critters, facing right (the game turns them round), a row for each land they are dressed for (the meadow, the ice, the desert, the lava
@@ -1002,6 +1287,8 @@ def item(kind, tint, step):
         d.polygon(pts, fill=rgb("#ffd84a"), outline=rgb("#a85a00"))
         d.point([(m - 3, m), (m + 3, m)], fill=rgb(INK))
         d.line([(m - 2, m + 3), (m, m + 4), (m + 2, m + 3)], fill=rgb(INK))
+    elif kind == "katana":
+        im.alpha_composite(katana(42 + lean * 7, ITEM, 0.62, 19))
     elif kind == "shark":
         y = m + lean
         d.polygon([(m + 6, y), (m + 14, y - 6), (m + 11, y), (m + 14, y + 5)], fill=rgb("shark_d"))
@@ -1252,6 +1539,25 @@ def button(hot):
     return im
 
 
+CHIP = 48
+
+
+def chip(who, lit):
+    """Who runs, on the title card once there is a choice: her head on a plate, lit if she is the one chosen (dim if not)."""
+    use(who)
+    face = picture(POSES[0]).crop((2, 4, 46, 47))
+    use("peek")
+    im = Image.new("RGBA", (CHIP, CHIP), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([0, 0, CHIP - 1, CHIP - 1], 10, fill=(254, 214, 225, 96 if lit else 26), outline=(224, 230, 242, 240 if lit else 70))
+    if lit:
+        d.line([(10, 2), (CHIP - 11, 2)], fill=(255, 255, 255, 90))
+    else:
+        face.putalpha(face.getchannel("A").point(lambda a: a * 0.5))
+    im.alpha_composite(face, (2, 3))
+    return im
+
+
 #  What grows on the ground: a row for each land, five things across (a tuft, a bloom, a lump, the land's own thing, a fern), two pictures of each.
 DECO = 24
 TUFT = ["#4db37d", "#d8f0ff", "#c9a05a", "#ff9a3a", "#35e8ff", "#8f7f5e"]
@@ -1463,6 +1769,21 @@ def main():
     pictures = make_world.everything()
     #  (her swing: three pictures for each face, facing right)
     pictures["P_SWING"] = [picture(pose, face, shark) for face, shark in ROWS for pose in SWING]
+    #  Akane, as Peek is in her own rows and her swing: five poses for each face, facing right (the game turns them round), and her swing
+    use("oni")
+    pictures["A_BODY"] = [picture(pose, face, shark) for face, shark in ROWS for pose in POSES]
+    pictures["A_SWING"] = [picture(pose, face, shark) for face, shark in ROWS for pose in SWING]
+    use("peek")
+    #  and the two of them to choose from: Peek dim and lit, Akane dim and lit
+    #  her sword, as the bone is: sixteen pictures of it, turned; in a bubble to pick up, in place of the shark; and small, beside how long it lasts
+    pictures["A_BLADE"] = [katana(t * 22.5) for t in range(16)]
+    pictures["A_ITEM"] = [item("katana", "#ff3b4a", i) for i in range(2)]
+    pictures["A_SMALL"] = [katana(45, 16, 0.3, 19)]
+    #  (and as she wears the one she picks up, across her back: bigger, its point down and a little forward)
+    pictures["A_BIG"] = [katana(152, 164, 1.25)]
+    #  what she gathers in place of fish: four pictures of a red flame, then four of the rare blue one
+    pictures["A_FLAME"] = [flame(gold, i) for gold in (False, True) for i in range(4)]
+    pictures["WHO_CHIP"] = [chip(who, lit) for who in ("peek", "oni") for lit in (False, True)]
     consts = dict(__import__("make_dragon").CONSTS)
     consts["P_SWING_HAND"] = [swing_hand(pose) for pose in SWING]
     consts["P_SWING_BONE"] = [(pose["bone"], 0) for pose in SWING]

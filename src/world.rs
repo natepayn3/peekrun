@@ -2,7 +2,7 @@
 
 use crate::canvas::*;
 use crate::fx::{Particles, Shape};
-use crate::game::{Game, GRAB_S, OVER, PLAY, SHOT_G, SWING_S, VICTORY, WON};
+use crate::game::{Game, GRAB_S, OVER, PLAY, SHOT_G, SLASH_FAR, SLASH_NEAR, SWING_S, VICTORY, WON};
 use crate::scene::{cd, fract, md, pk, rnd, sd, Scene, K};
 
 /// How tall the sheet of pictures is, in its own pixels: ten rows of her, 66 each, three of the bite, two of fish, and the critters (see `critter`).
@@ -94,7 +94,7 @@ fn fades(w: [f32; 6], has: [bool; 6]) -> [f32; 6] {
 /// The sky, and what is far away: stars at night, a sun that is a moon by then, clouds, mountains and hills going by slower than the ground,
 /// and nearer a line of trees or what the land has instead. Pictures of the sheet, all of it (assets/make_world.py), laid on the view's own
 /// pixels; the sky is bands of colour with wisps across it.
-fn backdrop(c: &mut Canvas, _s: &Scene, _g: &Game, k: &K) {
+fn backdrop(c: &mut Canvas, _s: &Scene, g: &Game, k: &K) {
     let K { cs, fx0, fy0, fw, jy, time, cam, nt, bi, .. } = *k;
     let px = TILE_PX;
     let dot = cs / px;
@@ -133,7 +133,18 @@ fn backdrop(c: &mut Canvas, _s: &Scene, _g: &Game, k: &K) {
     let (sunx, suny) = (at_x(14.6), at_x(1.9));
     let sun_o = 0.95 * open * (1.0 - 0.4 * bi[5]);
     put(c, k, sunx - 36.0, suny - 36.0, at::SUN[0], false, sun_o * (1.0 - 2.0 * nt).clamp(0.0, 1.0), plain);
-    put(c, k, sunx - 36.0, suny - 36.0, at::MOON[0], false, sun_o * (2.0 * nt - 1.0).clamp(0.0, 1.0), plain);
+    //  (Akane's blood moon: as it comes on the moon grows to near twice its size and goes red, in a red light)
+    let blood = g.moon();
+    if blood > 0.0 {
+        let o = sun_o * (2.0 * nt - 1.0).clamp(0.0, 1.0);
+        let side: f32 = (72.0_f32 * (1.0 + 0.9 * blood)).round();
+        let (mx, my) = (fx0 + (sunx - side / 2.0).round() * dot, fy0 + jy + (suny - side / 2.0 + 10.0 * blood).round() * dot);
+        c.ellipse(mx + side * dot / 2.0, my + side * dot / 2.0, side * dot * (0.62 + 0.03 * sd(time * 120.0)), hex(0xff2a3a).o(0.22 * blood * o));
+        let r = at::MOON[0];
+        c.image_tint(mx, my, side * dot, side * dot, [r[0] / SHEET_W, r[1] / SHEET_H, (r[0] + r[2]) / SHEET_W, (r[1] + r[3]) / SHEET_H], o, [1.0, 1.0 - 0.72 * blood, 1.0 - 0.78 * blood]);
+    } else {
+        put(c, k, sunx - 36.0, suny - 36.0, at::MOON[0], false, sun_o * (2.0 * nt - 1.0).clamp(0.0, 1.0), plain);
+    }
 
     //  the city: a low sun in bands, and towers far off with lit floors and a light that blinks on each mast
     if bi[4] > 0.01 {
@@ -247,6 +258,8 @@ fn weather(c: &mut Canvas, s: &mut Scene, g: &Game, k: &K) {
     }
     s.em[3].draw(c, &Particles { at: (fx0 + fw / 2.0, fy0 + fh), area: (fw, 6.0), count: 60, life: (1.6, 3.6), speed: (40.0, 150.0), direction: -90.0, spread: 36.0, gravity: (0.0, -30.0), size: (3.4 * u, 1.0 * u), colors: (k.lavh, k.lavc), opacity: (0.9, 0.9), shape: Shape::Spark, ..Default::default() }, time, bio == 3, None);
     s.em[4].draw(c, &Particles { at: (fx0 + fw * 0.55, fy0 - 6.0), area: (fw * 1.2, 6.0), count: 110, life: (0.7, 1.2), speed: (620.0, 860.0), direction: 100.0, spread: 3.0, size: (3.2 * u, 2.4 * u), colors: (k.neon_a, k.neon_b), opacity: (0.55, 0.55), shape: Shape::Spark, ..Default::default() }, time, bio == 4, None);
+    //  Akane's: red petals on the air, in every land
+    s.em[24].draw(c, &Particles { at: (fx0 + fw * 0.6, fy0 - 6.0), area: (fw * 1.3, 6.0), count: 34, life: (5.0, 9.0), speed: (35.0, 90.0), direction: 115.0, spread: 40.0, gravity: (-6.0, 4.0), size: (4.5 * u, 2.5 * u), colors: (hex(0xff3b4a), hex(0xff9aa8)), opacity: (0.85, 0.85), shape: Shape::Square, ..Default::default() }, time, g.who == 1, None);
     s.em[5].draw(c, &Particles { at: (fx0 + fw * 1.05, fy0 + fh * 0.5), area: (6.0, fh), count: 60, life: (2.4, 4.5), speed: (140.0, 300.0), direction: 176.0, spread: 14.0, gravity: (0.0, 12.0), size: (3.0 * u, 1.6 * u), colors: (k.dust, hex(0x6a5c50)), opacity: (0.5, 0.5), ..Default::default() }, time, bio == 5, None);
 }
 
@@ -453,6 +466,11 @@ fn pickups(c: &mut Canvas, g: &Game, k: &K) {
             _ => 2.0,
         };
         let flip = (3..=5).contains(&step); // its far side, half way round
+        if g.who == 1 {
+            //  (Akane's are not fish but flames, flickering: red, and the rare one blue)
+            sprite(c, k, x, fy, at::A_FLAME[((time * 8.0 + id * 1.7) as usize) % 4 + if f.g { 4 } else { 0 }], false);
+            continue;
+        }
         sprite(c, k, x, fy, [frame * 34.0, 858.0 + if f.g { 22.0 } else { 0.0 }, 34.0, 22.0], flip);
     }
     //  (a picture of the sheet for each, make_sprites.py's `item`: what is in the bubble rocks)
@@ -460,8 +478,14 @@ fn pickups(c: &mut Canvas, g: &Game, k: &K) {
         let id = it.id as f32;
         let x = fx0 + (it.x - cam) * cs;
         let y = fy0 + (10.0 - it.y) * cs + jy + 0.07 * cs * sd(time * 160.0 + id * 50.0);
+        let step = (time * 2.5 + id * 0.37).floor() % 2.0;
+        if it.k == 3 && g.who == 1 {
+            //  (for Akane it is not a shark in the bubble but a red katana)
+            sprite(c, k, x, y, at::A_ITEM[step as usize], false);
+            continue;
+        }
         let row = match it.k { 2 => 1.0, 3 => 2.0, _ => 0.0 };
-        sprite(c, k, x, y, [42.0 * ((time * 2.5 + id * 0.37).floor() % 2.0), 1850.0 + row * 42.0, 42.0, 42.0], false);
+        sprite(c, k, x, y, [42.0 * step, 1850.0 + row * 42.0, 42.0, 42.0], false);
     }
 }
 
@@ -478,7 +502,7 @@ fn critter(c: &mut Canvas, g: &Game, k: &K, i: usize, e: &crate::game::Foe) {
     let dead = e.dead.is_some();
     let step = if fract(time * 5.0 + i as f32 * 0.37) < 0.5 { 0.0 } else { 1.0 };
     //  (where its rows start in the sheet, how big a picture of it is, which one, and whether it is turned round)
-    let (top, w, h, frame, flip) = match e.k {
+    let (top, w, h, frame, flip): (f32, f32, f32, f32, bool) = match e.k {
         1 => {
             //  a dust bunny leaves motes of dust behind it
             if !dead {
@@ -496,6 +520,30 @@ fn critter(c: &mut Canvas, g: &Game, k: &K, i: usize, e: &crate::game::Foe) {
         _ => (1322.0, 36.0, 88.0, if e.dir > 0.45 { 1.0 } else { 0.0 }, g.p.x < e.x),
     };
     let frame = if dead { 2.0 } else { frame };
+    //  (a ward: a pale ring round it that turns, and a second inside it; her sword rings off it)
+    if e.ward && !dead {
+        let (cx, cy, r) = (x, y - h * 0.45 * dot, w.max(h) * 0.7 * dot);
+        let pale = hex(0xcfe6ff);
+        c.ring(cx, cy, r, r, 2.5 * dot, pale.o(0.85));
+        c.ring(cx, cy, r * 0.84, r * 0.84, 1.0 * dot, pale.o(0.45));
+        for m in 0..4 {
+            let a = time * 2.2 + m as f32 * std::f32::consts::FRAC_PI_2 + i as f32;
+            c.ellipse(cx + r * a.cos(), cy + r * a.sin(), 2.5 * dot, WHITE.o(0.95));
+        }
+    }
+    //  (under Akane's blood moon they redden, the more the nearer it is, in a red light of their own)
+    let blood = g.moon_at(e.x);
+    if blood > 0.02 {
+        if !dead {
+            c.ellipse(x, y - h * 0.45 * dot, (w.max(h) * 0.62) * dot, hex(0xff2a3a).o(0.2 * blood));
+        }
+        let (sx, sy) = (frame * w, top + land * h);
+        let left = fx0 + ((x - fx0) / dot - w / 2.0).round() * dot;
+        let topy = fy0 + jy + ((y - (h / 2.0 - 1.0) * dot - fy0 - jy) / dot - h / 2.0).round() * dot;
+        let (u0, u1) = if flip { (sx + w, sx) } else { (sx, sx + w) };
+        c.image_tint(left, topy, w * dot, h * dot, [u0 / SHEET_W, sy / SHEET_H, u1 / SHEET_W, (sy + h) / SHEET_H], 1.0, [1.0, 1.0 - 0.45 * blood, 1.0 - 0.5 * blood]);
+        return;
+    }
     sprite(c, k, x, y - (h / 2.0 - 1.0) * dot, [frame * w, top + land * h, w, h], flip);
 }
 
@@ -514,6 +562,8 @@ fn peek(c: &mut Canvas, s: &Scene, g: &Game, k: &K) {
     let fy = fy0 + jy + ((10.0 - p.y) * cs / dotv).round() * dotv + ph / 44.0;
     let (shark, inv, over) = (p.shark > 0.0, p.inv > 0.0, g.state == OVER);
     let won = g.state == VICTORY || g.state == WON;
+    //  (Akane is never a shark: what she picks up in its place is a katana, see `blade`)
+    let shark = shark && g.who == 0;
     let face = if won { 1 } else if shark && !over { if p.bite > 0.0 { 4 } else { 3 } } else if inv || over { 2 } else if s.joy.x > 0.2 { 1 } else { 0 };
     //  with a star: a glow in all its colours behind her (it flickers as the star runs out), and sparks
     let sk = s.sk.x.clamp(0.0, 1.0);
@@ -531,12 +581,18 @@ fn peek(c: &mut Canvas, s: &Scene, g: &Game, k: &K) {
     }
     let (col, row) = (g.pose() as f32, (face + if p.dir < 0.0 { 5 } else { 0 }) as f32);
     let seen = if inv && g.state == PLAY && fract(time * 8.0) < 0.5 { 0.45 } else { 1.0 };
+    //  (Akane's pictures are all facing right, among the world's: turned round to face left)
+    let akane = g.who == 1;
     if let Some(f) = swing_frame(g) {
         //  swinging the bone: one of its three pictures (wider than her others, and facing right: turned round to face left)
-        let r = at::P_SWING[face * 3 + f];
+        let r = if akane { at::A_SWING[face * 3 + f] } else { at::P_SWING[face * 3 + f] };
         let wide = iw * r[2] / 48.0;
         let (u0, u1) = if p.dir < 0.0 { (r[0] + r[2], r[0]) } else { (r[0], r[0] + r[2]) };
         c.image(px - wide / 2.0, fy - ih, wide, ih, [u0 / SHEET_W, r[1] / SHEET_H, u1 / SHEET_W, (r[1] + r[3]) / SHEET_H], seen);
+    } else if akane {
+        let r = at::A_BODY[face * 5 + g.pose() as usize];
+        let (u0, u1) = if p.dir < 0.0 { (r[0] + r[2], r[0]) } else { (r[0], r[0] + r[2]) };
+        c.image(px - iw / 2.0, fy - ih, iw, ih, [u0 / SHEET_W, r[1] / SHEET_H, u1 / SHEET_W, (r[1] + r[3]) / SHEET_H], seen);
     } else {
         c.image(px - iw / 2.0, fy - ih, iw, ih, [col * 48.0 / SHEET_W, row * 66.0 / SHEET_H, (col + 1.0) * 48.0 / SHEET_W, (row + 1.0) * 66.0 / SHEET_H], seen);
     }
@@ -1102,7 +1158,7 @@ fn blows(c: &mut Canvas, s: &Scene, g: &Game, k: &K) {
 fn swing_frame(g: &Game) -> Option<usize> {
     let p = &g.p;
     let t = p.swing / SWING_S;
-    (p.club && p.grab <= 0.0 && t < 1.0 && g.state != OVER).then(|| if t < SWING_WIND { 0 } else if t < SWING_HIT_END { 1 } else { 2 })
+    (g.armed() && p.grab <= 0.0 && t < 1.0 && g.state != OVER).then(|| if t < SWING_WIND { 0 } else if t < SWING_HIT_END { 1 } else { 2 })
 }
 /// The shares of a swing that are its wind-up, and that and its swing through.
 const SWING_WIND: f32 = 0.2;
@@ -1143,6 +1199,9 @@ fn club(c: &mut Canvas, g: &Game, k: &K, behind: bool) {
         }
     }
     let p = &g.p;
+    if g.who == 1 {
+        return blade(c, g, k, behind);
+    }
     if !p.club || g.state == OVER {
         return;
     }
@@ -1196,6 +1255,71 @@ fn club(c: &mut Canvas, g: &Game, k: &K, behind: bool) {
     pic(c, hx, hy + jy / dot, a, flip);
 }
 
+/// Akane's sword. It is in its scabbard (in her own pictures) until she slashes: then it is in her hands, a red blade, swung as Peek swings
+/// the bone and pointing as each picture of the swing has it, with a red sweep round her front where it has just been: a short one. With
+/// the red katana she picks up in place of the shark, that one is worn across her back; and when she slashes it goes
+/// out ahead of her and cuts with her, its sweep as long as the slash then reaches. Drawn twice, as the bone is (`behind` her, and after).
+fn blade(c: &mut Canvas, g: &Game, k: &K, behind: bool) {
+    let K { cs, fx0, fy0, jy, time, .. } = *k;
+    let dot = cs / TILE_PX;
+    let p = &g.p;
+    if g.state == OVER {
+        return;
+    }
+    let pic = |c: &mut Canvas, x: f32, y: f32, a: f32, flip: bool| {
+        let i = ((a.rem_euclid(360.0) / 22.5).round() as usize) % 16;
+        sprite(c, k, fx0 + x * dot, fy0 + y * dot, at::A_BLADE[i], flip);
+    };
+    let (red, pale) = (hex(0xff3b4a), hex(0xffc2b8));
+    let flip = p.dir < 0.0;
+    let (px, fy) = (vx(k, p.x), vy(p.y));
+    let long = g.long_blade();
+    let Some(f) = swing_frame(g) else {
+        //  at rest: only the katana, worn across her back as if sheathed there: its grip up past her shoulder behind her, its blade down
+        //  behind her body to her other hip (it blinks as its time runs out)
+        if long && behind && !(g.sharkt() < 0.2 && fract(time * 6.0) < 0.35) {
+            //  (a picture of its own: bigger than the sword in her hands, and nearly upright; its grip is the middle of the picture)
+            sprite(c, k, fx0 + (px - 19.0 * p.dir) * dot, fy0 + (fy - 57.0) * dot + jy, at::A_BIG[0], flip);
+        }
+        return;
+    };
+    if behind != (f == 0) {
+        return;
+    }
+    let t = p.swing / SWING_S;
+    let (lo, hi) = [(0.0, SWING_WIND), (SWING_WIND, SWING_HIT_END), (SWING_HIT_END, 1.0)][f];
+    let e = ((t - lo) / (hi - lo)).clamp(0.0, 1.0);
+    let a = at::P_SWING_BONE[f][0] + [-10.0, 22.0, -36.0][f] * (e - 0.5);
+    let (hx, hy) = (px + at::P_SWING_HAND[f][0] * p.dir, fy - at::P_SWING_HAND[f][1]);
+    //  how far the slash reaches, from her middle, in the view's pixels: her own width and a critter's, and the sword's
+    let far = (0.3 + 0.4 + if long { SLASH_FAR } else { SLASH_NEAR }) * TILE_PX;
+    if f == 1 {
+        //  the sweep: round her front, from behind her to where the sword is now, red, brighter and thicker towards the sword, a pale
+        //  edge along it; with the katana, long and flat, and the katana at the end of it
+        let (sx, sy) = scr(k, px, fy - 20.0);
+        let fade = 1.0 - e * 0.5;
+        let (rx, ry) = (far, if long { 20.0 } else { 13.0 });
+        let mut b = 205.0;
+        while b > 8.0 {
+            let w = 1.0 - (b - 8.0) / 197.0;
+            let (x0, y0, x1, y1) = (cd(b) * rx * p.dir, sd(b) * ry, cd(b - 15.0) * rx * p.dir, sd(b - 15.0) * ry);
+            let thick = (2.0 + if long { 8.0 } else { 5.0 } * w) * dot;
+            c.line(sx + x0 * dot, sy + y0 * dot, sx + x1 * dot, sy + y1 * dot, thick, red.o((0.3 + 0.7 * w) * fade));
+            if w > 0.35 {
+                c.line(sx + x0 * dot, sy + (y0 - 1.0) * dot, sx + x1 * dot, sy + (y1 - 1.0) * dot, thick * 0.35, pale.o(w * fade));
+            }
+            b -= 14.0;
+        }
+    }
+    pic(c, hx, hy + jy / dot, a, flip);
+    if long {
+        //  the katana that floats: out ahead of her as she winds up, across the far end of the slash as it cuts, and back
+        let out = [0.25 + 0.35 * e, 0.6 + 0.4 * (e * 2.0).min(1.0), 1.0 - 0.75 * e][f];
+        let (x, y) = (px + (far - 30.0) * out * p.dir, fy - 24.0 + [-10.0, 0.0, -6.0][f]);
+        pic(c, x, y + jy / dot, [40.0 + 50.0 * e, 100.0 + 30.0 * e, 130.0 - 110.0 * e][f], flip);
+    }
+}
+
 /// A critter gone: a ring, and a small burst of stars. One bitten: a white flash, two rings going out, and a word.
 fn bursts(c: &mut Canvas, s: &Scene, g: &Game, k: &K) {
     let K { cs, u, fx0, fy0, jy, cam, .. } = *k;
@@ -1227,7 +1351,7 @@ fn bursts(c: &mut Canvas, s: &Scene, g: &Game, k: &K) {
             c.line(x + (0.5 + 1.2 * bm) * cs * cd(a), y + (0.5 + 1.2 * bm) * cs * sd(a), x + (0.9 + 2.6 * bm) * cs * cd(a), y + (0.9 + 2.6 * bm) * cs * sd(a), 5.0 * u * (1.0 - bm), WHITE.o((2.0 * (1.0 - bm)).clamp(0.0, 1.0)));
         }
         c.push_alpha((3.0 * (1.0 - bm)).clamp(0.0, 1.0));
-        c.text("CHOMP!", x, y - (0.9 + 1.1 * bm) * cs, TextOpts { outline: Some((3.0 * u, hex(0x8a1c3a))), ..t(26.0 * u * (1.0 + 0.5 * (1.0 - bm * 4.0).clamp(0.0, 1.0)), 800, 0.5, WHITE) });
+        c.text(if g.who == 1 { "SLASH!" } else { "CHOMP!" }, x, y - (0.9 + 1.1 * bm) * cs, TextOpts { outline: Some((3.0 * u, hex(0x8a1c3a))), ..t(26.0 * u * (1.0 + 0.5 * (1.0 - bm * 4.0).clamp(0.0, 1.0)), 800, 0.5, WHITE) });
         c.pop_alpha();
     }
 }

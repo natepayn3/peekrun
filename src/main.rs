@@ -6,12 +6,13 @@
 //! Start to play.
 //!
 //! It is one program with everything inside it: her pictures, the typeface and the songs. What it keeps (the best score,
-//! easy mode) is in ~/.local/share/peekrun/peekrun.json.
+//! easy mode, whether the dragon has been beaten and who runs) is in ~/.local/share/peekrun/peekrun.json.
 //!
 //!   peekrun                                     the game
 //!   peekrun --shot FILE [--at S] [--size WxH]   a test's: a picture of the game after S seconds, drawn off the screen, with no window and no sound
 //!   peekrun --bench [N]                         a test's: how long N frames take to make ready
 //!   $PEEK_DEMO=0..9|b|e, $PEEK_LAND=0..5        a test's: the game plays itself, in that land (see game.rs)
+//!   $PEEK_WHO=0|1                               a test's: who runs (1: Akane, as if the dragon had been beaten); nothing of it is kept
 //!
 //! It runs in a browser too (web/build.sh makes the page): the page is its window, what it keeps is the browser's, each song is fetched
 //! when it is first wanted, and where fingers play, what they press is drawn over the view. There the tests are in the page's address:
@@ -58,6 +59,9 @@ struct Saved {
     easy: bool,
     /// The fastest the run has been won in, in seconds (0: never).
     best_time: f32,
+    /// The dragon has been beaten (so there is a choice of who runs), and who was chosen: 0 Peek, 1 Akane.
+    unlocked: bool,
+    who: u8,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -100,12 +104,16 @@ fn said(name: &str) -> Option<String> {
 }
 
 fn load() -> Saved {
-    let Some(v) = kept().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()) else { return Saved { best: 0, easy: false, best_time: 0.0 } };
-    Saved { best: v["best"].as_f64().unwrap_or(0.0) as i32, easy: v["easy"].as_bool().unwrap_or(false), best_time: v["best_time"].as_f64().unwrap_or(0.0) as f32 }
+    let Some(v) = kept().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()) else { return Saved { best: 0, easy: false, best_time: 0.0, unlocked: false, who: 0 } };
+    let best_time = v["best_time"].as_f64().unwrap_or(0.0) as f32;
+    // (a run won before there was anyone to unlock counts: the dragon was beaten)
+    let unlocked = v["unlocked"].as_bool().unwrap_or(false) || best_time > 0.0;
+    let who = if unlocked && v["who"].as_u64() == Some(1) { 1 } else { 0 };
+    Saved { best: v["best"].as_f64().unwrap_or(0.0) as i32, easy: v["easy"].as_bool().unwrap_or(false), best_time, unlocked, who }
 }
 
 fn save(g: &Game) {
-    keep(&serde_json::to_string_pretty(&serde_json::json!({ "best": g.best, "easy": g.easy, "best_time": g.best_time })).unwrap_or_default());
+    keep(&serde_json::to_string_pretty(&serde_json::json!({ "best": g.best, "easy": g.easy, "best_time": g.best_time, "unlocked": g.unlocked, "who": g.who })).unwrap_or_default());
 }
 
 /// The game and all that goes with it, whatever it is shown on.
@@ -115,6 +123,8 @@ struct Play {
     audio: audio::Audio,
     canvas: canvas::Canvas,
     quit: bool,
+    /// Whether what changes is kept (not in a test that says who runs).
+    kept: bool,
     /// (?fps) The longest the sound has taken in a frame, since it was last asked.
     sound_took: f32,
 }
@@ -128,15 +138,26 @@ impl Play {
         game.best = saved.best;
         game.easy = saved.easy;
         game.best_time = saved.best_time;
-        let mut play = Play { game, scene, audio: audio::Audio::new(sound), canvas: canvas::Canvas::new(), quit: false, sound_took: 0.0 };
+        game.unlocked = saved.unlocked;
+        game.who = saved.who;
+        game.nite = if game.who == 1 { 1.0 } else { 0.0 };
+        let mut play = Play { game, scene, audio: audio::Audio::new(sound), canvas: canvas::Canvas::new(), quit: false, kept: true, sound_took: 0.0 };
         play.scene.bare = WEB;
         play.scene.touch = said("touch").is_some();
         play.scene.fps = said("fps").map(|_| String::new());
+        // (a test's: who runs. Nothing is kept of a run it is said in.)
+        let test_who = said("who").and_then(|v| v.trim().parse::<u8>().ok()).filter(|w| *w <= 1);
+        if let Some(w) = test_who {
+            play.game.unlocked = w == 1 || play.game.unlocked;
+            play.game.who = w;
+            play.game.nite = if w == 1 { 1.0 } else { 0.0 };
+            play.kept = false;
+        }
         if let Some(v) = said("demo").and_then(|v| v.trim().chars().next()).filter(|c| c.is_ascii_digit() || *c == 'b' || *c == 'e') {
             play.game.demo(v, said("land").and_then(|l| l.trim().parse().ok()));
             play.audio.muted = true;
         }
-        play.audio.sync(0, true);
+        play.audio.sync(play.land(), true);
         play.events();
         play
     }
@@ -158,7 +179,7 @@ impl Play {
                 }
                 Ev::Mute => self.audio.hush(self.game.muted, self.land()),
                 Ev::Save => {
-                    if !self.game.demo {
+                    if !self.game.demo && self.kept {
                         save(&self.game)
                     }
                 }
@@ -177,13 +198,15 @@ impl Play {
     /// else the land's.
     fn land(&self) -> usize {
         let g = &self.game;
-        if g.state == game::TITLE {
+        let land = if g.state == game::TITLE {
             0
         } else if g.state == game::VICTORY || g.state == game::WON || g.dragon.as_ref().is_some_and(|d| (1..=3).contains(&d.phase)) {
             audio::DRAGON_SONG
         } else {
             g.bio as usize
-        }
+        };
+        // (the meadow, and the title with it, has a song of Akane's own when it is she who runs)
+        if land == 0 && g.who == 1 { audio::AKANE_MEADOW } else { land }
     }
 
     fn frame(&mut self, dt: f32, hands: &Hands) {
@@ -484,6 +507,7 @@ impl App {
             }
             Some(Zone::Go) => self.play.game.go(),
             Some(Zone::Easy) => self.play.game.toggle_easy(),
+            Some(Zone::Who(w)) => self.play.game.pick(w),
             Some(Zone::View) => self.play.game.act(),
             None => {}
         }
@@ -650,7 +674,7 @@ impl ApplicationHandler for App {
                             ResizeDirection::NorthWest | ResizeDirection::SouthEast => CursorIcon::NwseResize,
                             _ => CursorIcon::NeswResize,
                         },
-                        (_, Some(Zone::Close | Zone::Go | Zone::Easy)) => CursorIcon::Pointer,
+                        (_, Some(Zone::Close | Zone::Go | Zone::Easy | Zone::Who(_))) => CursorIcon::Pointer,
                         _ => CursorIcon::Default,
                     });
                 }
