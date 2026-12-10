@@ -282,6 +282,8 @@ fn tones(s: Snd) -> Vec<Tone> {
         Snd::Star => notes(&[659.0, 784.0, 1047.0, 784.0, 1047.0, 1319.0], 75.0, 70.0, 0.75, 60.0, Tone { duty: 0.3, ..T }),
         Snd::Shrink => notes(&[587.0, 440.0, 330.0], 80.0, 70.0, 0.7, 60.0, T),
         Snd::Heal => notes(&[523.0, 784.0], 120.0, 110.0, 0.6, 120.0, Tone { wave: Some(Wave::Sine), ..T }),
+        Snd::Cut => vec![Tone { wave: noise, freq: 4200.0, to: 1400.0, ms: 70.0, volume: 0.4, release: 50.0, ..T }, Tone { freq: 520.0, to: 260.0, ms: 90.0, volume: 0.4, release: 60.0, ..T }],
+        Snd::Pop => vec![Tone { freq: 1500.0, to: 500.0, ms: 55.0, volume: 0.55, release: 40.0, ..T }, Tone { wave: noise, freq: 3000.0, to: 1200.0, ms: 40.0, volume: 0.3, release: 30.0, ..T }],
         Snd::Boing => vec![Tone { freq: 180.0, to: 720.0, ms: 190.0, volume: 0.75, release: 90.0, ..T }],
         Snd::Bite => vec![Tone { wave: noise, freq: 1400.0, to: 200.0, ms: 70.0, volume: 0.7, release: 50.0, ..T }, Tone { wave: Some(Wave::Square), freq: 160.0, to: 70.0, ms: 120.0, volume: 0.7, release: 70.0, ..T }],
         Snd::Boom => vec![

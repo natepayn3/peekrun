@@ -616,7 +616,7 @@ def katana(turn, frame=112, k=1.0, mid=0):
 
 
 def horns(p, hy, shark):
-    """Akane's horns: one each side of her brow, standing nearly straight up to a point (leaning out only a little), black with a light down the inner side and two red bands;
+    """Akane's horns: one each side of her brow, rising from her brow and sweeping back over her head to a point (she faces right: back is to the left), leaning out only a little, black with a light down the inner side and two red bands;
     a clip of black metal with a red light at the foot of each, and another in her hair. (Through a shark's hood they stand as they are,
     without the clips.)"""
     cx = 23.5
@@ -625,7 +625,7 @@ def horns(p, hy, shark):
         bx = cx + s * 9
         for y in range(foot, tip - 1, -1):
             t = (foot - y) / (foot - tip)
-            mid = bx + s * 2.2 * t ** 1.5
+            mid = bx + s * 1.2 * t ** 1.5 - 9 * t ** 2.1
             half = 2.7 * (1 - t) ** 0.8 + 0.35
             x0, x1 = round(mid - half), round(mid + half)
             for x in range(x0, x1 + 1):
@@ -1264,11 +1264,13 @@ def cucumber(land, step):
 
 #  The newer critters, as the others are: a row for each land, two pictures of it going and one of it flat.
 BAT = (40, 30)
-SPRAY = (30, 46)
+VULTURE = (60, 42)
+LLAMA = (74, 88)
 BURR = (38, 38)
 BAT_C = [("#6b5a8e", "#473a66"), ("#dfeaf6", "#a9bfd8"), ("#b98f5e", "#8a673e"), ("#4a2f2f", "#2a1818"), ("#2c1f5c", "#1a1038"), ("#e9dfc6", "#a8997c")]
 WING_C = ["#8a6fb0", "#bcd3ea", "#d8a86a", "#ff7a2a", "#ff2bd6", "#cfc4a8"]
-SPRAY_C = [("#5ab8f0", "#e8f6ff"), ("#9fe0ff", "#ffffff"), ("#f0c060", "#fff3d0"), ("#ff7a2a", "#ffe0b0"), ("#35e8ff", "#f0d8ff"), ("#a6d63a", "#e9dfc6")]   # what is in it, its bottle
+LLAMA_C = [("#f3e6cc", "#cdb48c"), ("#ffffff", "#bcd3ea"), ("#c9935a", "#96683a"), ("#4a3434", "#2a1c1c"), ("#4a2f8a", "#2a1a55"), ("#e9dfc6", "#a8997c")]   # its wool, and its shadow
+WET = ["#5ab8f0", "#9fe0ff", "#f0c060", "#ff7a2a", "#35e8ff", "#a6d63a"]   # what it spits, land by land (the game colours its drops the same)
 BURR_C = [("#7a9a3a", "#4f6a22", "#c9e07a"), ("#bfe0f5", "#7fb0d4", "#ffffff"), ("#b88a4a", "#7a5a2c", "#e9cf9a"), ("#4a3030", "#2a1818", "#ff7a2a"), ("#3a2466", "#1f123f", "#35e8ff"), ("#e9dfc6", "#a8997c", "#ffffff")]
 
 
@@ -1322,48 +1324,311 @@ def bat(land, step):
     return out
 
 
-def spray(land, step):
-    """A spray bottle, facing right: a clear bottle with something in it that slops, a label with a scowl, a neck, and a head with a nozzle
-    and a trigger. `step` 1: squeezing (its head down, its trigger in, a bead at its nozzle)."""
-    im = Image.new("RGBA", SPRAY, (0, 0, 0, 0))
+def vulture(land, step):
+    """The desert's bat, and the wasteland's: a vulture, seen from in front. Broad dark wings with long feathers at their ends like fingers, up (0)
+    or down (1), a hunched body, a ruff of white down, a bald pink head on a bare neck with a scowl and a hooked beak, and claws. In the
+    wasteland it is its own bones, a few feathers still on its wings."""
+    im = Image.new("RGBA", VULTURE, (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
-    liq, glass = SPRAY_C[land]
     bones = land == 5
-    cx = 14
-    dn = 2 * step
-    #  two small feet
-    for fx in (cx - 5, cx + 5):
-        d.ellipse([fx - 3, 42, fx + 3, 45], fill=rgb(INK))
-    #  the bottle, and what is in it (higher on one side: it slops)
-    d.rounded_rectangle([cx - 9, 18 + dn, cx + 9, 43], 5, fill=rgb(glass))
-    d.polygon([(cx - 8, 26 + dn + 2 * step), (cx + 8, 28 + dn - 2 * step), (cx + 8, 40), (cx + 5, 42), (cx - 5, 42), (cx - 8, 40)], fill=rgb(liq))
-    d.line([(cx - 8, 26 + dn + 2 * step), (cx + 8, 28 + dn - 2 * step)], fill=rgb(shade(liq, 0.45)))
-    d.line([(cx - 7, 21 + dn), (cx - 7, 38)], fill=rgb("white"))
-    d.line([(cx + 7, 30), (cx + 7, 40)], fill=rgb(shade(liq, -0.3)))
-    #  its face, on the label
+    bc, bd = ("#e9dfc6", "#a8997c") if bones else ("#5a4636", "#33261c")
+    fc = "#6f6552" if bones else "#7a6048"
+    cx, cy = 30, 21 + step
     for side in (-1, 1):
-        ex = cx + 1 + side * 4
-        if bones:
-            d.ellipse([ex - 2, 30, ex + 2, 35], fill=rgb(SOCKET))
-            d.point([(ex, 33)], fill=rgb("#ff5a3a"))
+        sh = cx + side * 7
+        if step == 0:
+            el, tip = (cx + side * 17, cy - 12), (cx + side * 26, cy - 17)
+            ends = [(cx + side * 27, cy - 12 + i * 4) for i in range(4)]
         else:
-            d.rectangle([ex - 2, 31, ex + 1, 34], fill=rgb("white"))
-            d.rectangle([ex, 32, ex + 1, 34], fill=rgb(INK))
-            d.line([(ex + side * 3, 28), (ex - side * 2, 30)], fill=rgb(INK))
-    d.line([(cx - 2, 38), (cx + 1, 37), (cx + 4, 38)], fill=rgb(SOCKET if bones else INK))
-    #  its neck and its head: the nozzle out to the right, the trigger under it
-    hc = "#ff5a6a" if land not in (4, 5) else ("#ff2bd6" if land == 4 else "#b8ab8e")
-    d.rectangle([cx - 4, 13 + dn, cx + 4, 18 + dn], fill=rgb(shade(hc, -0.3)))
-    d.rounded_rectangle([cx - 7, 4 + dn, cx + 9, 13 + dn], 3, fill=rgb(hc))
-    d.line([(cx - 5, 6 + dn), (cx + 5, 6 + dn)], fill=rgb(shade(hc, 0.4)))
-    d.rectangle([cx + 9, 6 + dn, cx + 13, 10 + dn], fill=rgb(shade(hc, -0.25)))
-    d.rectangle([cx + 13, 7 + dn, cx + 14, 9 + dn], fill=rgb("#fff2a0"))
-    d.polygon([(cx + 6, 13 + dn), (cx + (7 if step else 11), 20 + dn), (cx + (5 if step else 9), 21 + dn), (cx + 3, 13 + dn)], fill=rgb(shade(hc, -0.25)))
-    if step:
-        d.ellipse([cx + 13, 6 + dn, cx + 15, 10 + dn], fill=rgb(liq))
+            el, tip = (cx + side * 17, cy - 1), (cx + side * 25, cy + 9)
+            ends = [(cx + side * (26 - i * 3), cy + 13 + (i % 2)) for i in range(4)]
+        if bones:
+            #  the bones of its wing, and what feathers are left on it
+            for i, e in enumerate(ends):
+                if i % 2 == 0:
+                    d.line([el, e], fill=rgb(fc), width=2)
+            d.line([(sh, cy - 3), el, tip], fill=rgb(bc), width=2)
+            d.ellipse([el[0] - 2, el[1] - 2, el[0] + 2, el[1] + 2], fill=rgb(bc))
+            for e in ends[1:]:
+                d.line([el, e], fill=rgb(bd))
+        else:
+            #  the wing: its arm along the top, a lighter band of small feathers under that, long dark feathers, and its fingers
+            d.polygon([(sh, cy - 5), el, tip] + ends + [(sh, cy + 7)], fill=rgb(bd))
+            d.polygon([(sh, cy - 5), el, tip, ((el[0] + ends[1][0]) / 2, (el[1] + ends[1][1]) / 2), (sh, cy + 1)], fill=rgb(bc))
+            d.line([(sh, cy - 5), el, tip], fill=rgb(fc), width=2)
+            for i, e in enumerate(ends):
+                d.line([el, e], fill=rgb(shade(bd, -0.35)))
+                d.line([(e[0] - side, e[1]), (e[0] - side * 3, e[1] - (1 if step == 0 else 2))], fill=rgb(fc))
+            for i in range(3):
+                x = sh + side * (3 + i * 3)
+                d.point([(x, cy + (1 if step == 0 else 3) - i * (2 if step == 0 else 0))], fill=rgb(fc))
+    if bones:
+        #  its ribs, its breastbone, its claws
+        d.line([(cx, cy - 4), (cx, cy + 8)], fill=rgb(bc), width=2)
+        for i in range(4):
+            y = cy - 3 + i * 3
+            d.arc([cx - 7 + i // 2, y - 2, cx + 7 - i // 2, y + 4], 0, 180, fill=rgb(bc))
+        for side in (-1, 1):
+            d.line([(cx + side * 3, cy + 8), (cx + side * 4, cy + 12)], fill=rgb(bd))
+            d.line([(cx + side * 2, cy + 13), (cx + side * 6, cy + 13)], fill=rgb(bd))
+    else:
+        #  its body, hunched, feathers down its front; its claws
+        d.ellipse([cx - 8, cy - 6, cx + 8, cy + 10], fill=rgb(bc))
+        d.chord([cx - 8, cy - 6, cx + 8, cy + 10], 20, 160, fill=rgb(bd))
+        for i, y in enumerate(range(cy - 1, cy + 8, 3)):
+            for x in range(cx - 5 + (i % 2) * 2, cx + 6, 4):
+                d.line([(x - 1, y), (x, y + 1), (x + 1, y)], fill=rgb(fc))
+        for side in (-1, 1):
+            fx = cx + side * 4
+            d.line([(fx, cy + 9), (fx, cy + 12)], fill=rgb("#e0b040"), width=2)
+            d.line([(fx - 2, cy + 13), (fx + 2, cy + 13)], fill=rgb("#e0b040"))
+            d.point([(fx - 2, cy + 14), (fx, cy + 14), (fx + 2, cy + 14)], fill=rgb(INK))
+        #  its ruff
+        for x in range(cx - 7, cx + 8, 3):
+            d.ellipse([x - 2, cy - 9, x + 2, cy - 4], fill=rgb("#f3ecdc"))
+        d.line([(cx - 6, cy - 4), (cx + 6, cy - 4)], fill=rgb("#c9bfa8"))
+    #  its head, low between its shoulders: bald, wrinkled, a heavy brow over small eyes, and a hooked beak
+    hy = cy - 12
+    skin, skin_d = (bc, bd) if bones else ("#e08a8a", "#b45f66")
+    d.rectangle([cx - 2, hy + 3, cx + 2, cy - 7], fill=rgb(skin_d))
+    d.ellipse([cx - 6, hy - 6, cx + 6, hy + 5], fill=rgb(skin))
+    d.chord([cx - 6, hy - 6, cx + 6, hy + 5], 30, 150, fill=rgb(skin_d))
+    if not bones:
+        d.point([(cx - 2, hy - 6), (cx + 1, hy - 7), (cx + 3, hy - 6)], fill=rgb("#f3ecdc"))
+        d.line([(cx - 3, hy - 4), (cx - 1, hy - 5)], fill=rgb(skin_d))
+        d.line([(cx + 1, hy - 5), (cx + 3, hy - 4)], fill=rgb(skin_d))
+    for side in (-1, 1):
+        ex = cx + side * 3
+        if bones:
+            d.ellipse([ex - 2, hy - 3, ex + 2, hy + 1], fill=rgb(SOCKET))
+            d.point([(ex, hy - 1)], fill=rgb("#ff5a3a"))
+        else:
+            d.rectangle([ex - 1, hy - 2, ex + 1, hy], fill=rgb("#ffe27a"))
+            d.point([(ex, hy - 1), (ex, hy)], fill=rgb(INK))
+            d.line([(ex + side * 3, hy - 5), (ex - side * 2, hy - 3)], fill=rgb(INK), width=2)
+    beak, beak_d = ("#d8cdb0", "#8a7c62") if bones else ("#f0d27a", "#b08a30")
+    d.polygon([(cx - 2, hy), (cx + 2, hy), (cx + 2, hy + 5), (cx, hy + 8), (cx - 2, hy + 5)], fill=rgb(beak))
+    d.line([(cx + 1, hy + 1), (cx + 1, hy + 5), (cx, hy + 7)], fill=rgb(beak_d))
+    d.point([(cx, hy + 8)], fill=rgb(INK))
+    d.point([(cx - 1, hy + 2)], fill=rgb(INK))
+    return edged(im, shade(bd, -0.6) if not bones else shade(bd, -0.65))
+
+
+def llama(land, step):
+    """A llama, facing right, a good deal taller than Peek: a deep woolly body in curls on four legs with knees and cloven hooves, a tuft of
+    a tail, a ruff at its chest, a long neck, and a head with two tall ears, a fringe, a pale muzzle with a split lip, and a heavy-lidded eye
+    that is not impressed. Over its back a woven blanket, fringed, in the colour of what it spits (which is the land's), and a halter to match.
+    `step` 0 and 1: standing, chewing a straw (its jaw, its ear and its tail move); 2: about to spit (its head drawn back and up, its ears laid
+    back, its cheeks full, its lips pursed, a bead at them). In the wasteland it is its own bones, in what is left of its blanket."""
+    im = Image.new("RGBA", LLAMA, (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    wool, dark = LLAMA_C[land]
+    wet = WET[land]
+    lite, deep, soft = shade(wool, 0.45), shade(dark, -0.28), shade(wool, -0.1)
+    wind, chew = step == 2, 1 if step == 1 else 0
+    hx, hy = (45, 16) if wind else (50, 19)
+    if land == 5:
+        bone, dk = wool, dark
+        #  its tail, its legs (the far two darker): a thigh bone, a knee, a shin, a cloven hoof
+        d.line([(9, 44), (6, 47 + chew), (5, 52 + chew)], fill=rgb(dk), width=2)
+        for x, far in ((15, 1), (39, 1), (21, 0), (45, 0)):
+            c = dk if far else bone
+            d.line([(x, 58), (x - 1, 70)], fill=rgb(c), width=3)
+            d.ellipse([x - 3, 68, x + 2, 73], fill=rgb(c))
+            d.line([(x - 1, 73), (x + 1, 83)], fill=rgb(c), width=2)
+            d.polygon([(x - 2, 83), (x + 3, 83), (x + 5, 87), (x - 2, 87)], fill=rgb(c))
+            d.line([(x + 1, 84), (x + 2, 87)], fill=rgb(SOCKET))
+        #  its hips, its shoulder blade, its ribs one by one, its breastbone, its spine with a spur on each bone of it
+        d.ellipse([9, 43, 22, 57], fill=rgb(bone))
+        d.ellipse([13, 48, 18, 53], fill=rgb(SOCKET))
+        for i, x in enumerate(range(22, 41, 3)):
+            lo = 63 - abs(i - 3)
+            d.line([(x, 45), (x + 2, 52), (x + 1, lo - 3), (x - 1, lo)], fill=rgb(bone), width=2)
+            d.line([(x + 2, 47), (x + 3, 52), (x + 2, lo - 3)], fill=rgb(dk))
+        d.line([(23, 64), (40, 62)], fill=rgb(dk), width=2)
+        d.polygon([(40, 44), (47, 43), (46, 58), (42, 60)], fill=rgb(bone))
+        d.line([(43, 46), (44, 57)], fill=rgb(dk))
+        for x in range(10, 47, 3):
+            d.rectangle([x, 41, x + 1, 44], fill=rgb(bone))
+            d.point([(x, 39), (x, 40)], fill=rgb(dk))
+        #  what is left of its blanket, in rags
+        rag = shade(wet, -0.25)
+        d.polygon([(20, 38), (35, 38), (35, 50), (33, 54), (31, 49), (28, 56), (26, 50), (23, 53), (20, 47)], fill=rgb(rag))
+        d.line([(20, 41), (35, 41)], fill=rgb(wet))
+        d.line([(21, 45), (34, 45)], fill=rgb(shade(wet, 0.5)))
+        d.rectangle([29, 43, 30, 44], fill=(0, 0, 0, 0))
+        #  its neck, bone by bone
+        for i in range(8):
+            t = i / 7
+            x, y = 46 + (hx - 2 - 46) * t, 42 + (hy + 9 - 42) * t
+            d.rectangle([x - 2, y - 1, x + 2, y + 1], fill=rgb(bone if i % 2 == 0 else dk))
+        #  its skull: a round of it, a long snout, a socket with a light in it, the hole of its nose, cracks, and teeth in both jaws
+        gape = 3 if wind else chew
+        d.polygon([(hx - 3, hy + 6), (hx + 15, hy + 7 + gape), (hx + 15, hy + 9 + gape), (hx + 2, hy + 11 + gape // 2), (hx - 4, hy + 9)], fill=rgb(dk))
+        d.line([(hx - 2, hy + 7), (hx + 15, hy + 7 + gape)], fill=rgb(bone), width=2)
+        if wind:
+            d.polygon([(hx + 4, hy + 6), (hx + 14, hy + 6), (hx + 14, hy + 8)], fill=rgb(shade(wet, -0.3)))
+        d.ellipse([hx - 8, hy - 8, hx + 7, hy + 6], fill=rgb(bone))
+        d.polygon([(hx + 2, hy - 4), (hx + 17, hy - 1), (hx + 17, hy + 4), (hx + 3, hy + 6)], fill=rgb(bone))
+        d.chord([hx - 8, hy - 8, hx + 7, hy + 6], 30, 150, fill=rgb(shade(bone, -0.12)))
+        d.ellipse([hx - 2, hy - 5, hx + 5, hy + 2], fill=rgb(SOCKET))
+        d.rectangle([hx + 1, hy - 2, hx + 2, hy - 1], fill=rgb("#ff5a3a"))
+        d.polygon([(hx + 13, hy), (hx + 16, hy + 1), (hx + 13, hy + 2)], fill=rgb(SOCKET))
+        d.line([(hx - 6, hy - 5), (hx - 3, hy - 3), (hx - 4, hy)], fill=rgb(dk))
+        d.line([(hx + 7, hy - 2), (hx + 9, hy + 1)], fill=rgb(dk))
+        for tx in range(hx + 6, hx + 17, 2):
+            d.point([(tx, hy + 5)], fill=rgb("white"))
+            d.point([(tx + 1, hy + 5)], fill=rgb(SOCKET))
+            d.point([(tx, hy + 6 + gape)], fill=rgb("white"))
+        for ex in (hx - 5, hx - 1):
+            d.line([(ex - (2 if wind else 0), hy - 11), (ex, hy - 7)], fill=rgb(dk), width=2)
+        if wind:
+            d.ellipse([hx + 17, hy + 3, hx + 21, hy + 8], fill=rgb(wet))
+            d.point([(hx + 18, hy + 4)], fill=rgb("white"))
+        return edged(im, shade(dk, -0.65))
+
+    def leg(x, far):
+        c, cs = (dark, deep) if far else (wool, dark)
+        d.polygon([(x - 4, 57), (x + 5, 57), (x + 3, 72), (x - 2, 72)], fill=rgb(c))
+        d.rectangle([x - 2, 71, x + 2, 83], fill=rgb(c))
+        d.line([(x - 2, 66), (x - 2, 83)], fill=rgb(cs))
+        d.ellipse([x - 3, 68, x + 3, 74], fill=rgb(c))
+        d.point([(x + 1, 70)], fill=rgb(lite if not far else c))
+        d.ellipse([x - 3, 80, x + 4, 85], fill=rgb(c))
+        d.arc([x - 3, 80, x + 4, 85], 20, 160, fill=rgb(cs))
+        d.polygon([(x - 3, 84), (x + 4, 84), (x + 6, 87), (x - 3, 87)], fill=rgb("#3a2e2a"))
+        d.line([(x + 1, 84), (x + 2, 87)], fill=rgb(INK))
+        d.point([(x - 2, 85)], fill=rgb("#7a6a60"))
+        if land == 4:
+            d.line([(x - 3, 83), (x + 4, 83)], fill=rgb("#ff2bd6"))
+
+    #  its tail: a tuft, that swings
+    d.ellipse([3, 40 + chew, 13, 51 + chew], fill=rgb(wool))
+    d.ellipse([2, 46 + chew * 2, 9, 56 + chew * 2], fill=rgb(dark))
+    d.arc([4, 41 + chew, 12, 49 + chew], 180, 300, fill=rgb(lite))
+    #  its far legs
+    leg(15, True)
+    leg(39, True)
+    #  its body: curls of wool all round it, darker under its belly, lit along its back
+    cx, cy, rx, ry = 29, 53, 20, 12
+    for a in range(0, 360, 20):
+        x, y = cx + rx * math.cos(math.radians(a)), cy + ry * math.sin(math.radians(a))
+        d.ellipse([x - 5, y - 5, x + 5, y + 5], fill=rgb(dark if 20 < a < 160 else wool))
+    d.ellipse([cx - rx, cy - ry, cx + rx, cy + ry], fill=rgb(wool))
+    d.chord([cx - rx, cy - ry, cx + rx, cy + ry + 2], 15, 165, fill=rgb(dark))
+    for x in range(12, 48, 6):
+        d.ellipse([x - 4, 55, x + 3, 61], fill=rgb(wool))
+    for row, y in enumerate(range(44, 66, 5)):
+        for x in range(11 + (row % 2) * 4, 48, 8):
+            if (x - cx) ** 2 / (rx - 2) ** 2 + (y + 2 - cy) ** 2 / (ry + 1) ** 2 < 1:
+                d.arc([x, y, x + 5, y + 4], 0, 180, fill=rgb(deep if y > 58 else soft))
+    d.arc([cx - rx + 2, cy - ry + 1, cx + rx - 8, cy + 4], 185, 280, fill=rgb(lite))
+    d.arc([cx - rx + 3, cy - ry + 2, cx + rx - 8, cy + 4], 200, 250, fill=rgb(lite))
+    #  its near legs
+    leg(21, False)
+    leg(45, False)
+    for x in (21, 45):
+        d.ellipse([x - 6, 54, x + 6, 62], fill=rgb(wool))
+        d.arc([x - 5, 56, x + 5, 63], 20, 160, fill=rgb(soft))
+    #  its neck: thick with wool, curls down the back of it, a shadow down its throat, and a ruff where it meets its chest
+    mid = ((47 + hx) / 2 - 2, (48 + hy) / 2)
+    d.line([(46, 50), mid, (hx - 1, hy + 5)], fill=rgb(wool), width=13)
+    d.ellipse([mid[0] - 6, mid[1] - 6, mid[0] + 6, mid[1] + 6], fill=rgb(wool))
+    d.line([(52, 47), (mid[0] + 6, mid[1] + 1), (hx + 5, hy + 8)], fill=rgb(dark), width=2)
+    for i in range(5):
+        t = (i + 0.5) / 5
+        x, y = 41 + (hx - 7 - 41) * t - (2 if 0 < i < 4 else 0), 46 + (hy + 6 - 46) * t
+        d.ellipse([x - 3, y - 3, x + 3, y + 3], fill=rgb(wool))
+        d.arc([x - 3, y - 3, x + 3, y + 3], 150, 260, fill=rgb(lite))
+        d.arc([x + 2, y - 1, x + 7, y + 4], 20, 170, fill=rgb(soft))
+    for x, y, r in ((45, 50, 6), (50, 53, 5), (47, 57, 5), (52, 48, 4)):
+        d.ellipse([x - r, y - r, x + r, y + r], fill=rgb(wool))
+        d.arc([x - r, y - r, x + r, y + r], 20, 140, fill=rgb(dark))
+    #  the blanket over its back: bands, a zigzag between them, diamonds, and a fringe with a bobble on every other thread
+    b0, b1, bt, bb = 17, 36, 39, 57
+    band, pale = shade(wet, -0.45), shade(wet, 0.6)
+    d.polygon([(b0, bt + 1), (b0 + 3, bt - 1), (b1 - 3, bt - 1), (b1, bt + 1), (b1, bb), (b0, bb)], fill=rgb(wet))
+    for y, c in ((bt + 1, band), (bt + 2, pale), (bt + 4, band), (bb - 5, band), (bb - 3, pale), (bb - 2, band)):
+        d.line([(b0, y), (b1, y)], fill=rgb(c))
+    for i, x in enumerate(range(b0, b1 + 1)):
+        d.point([(x, bt + 7 + abs(i % 6 - 3))], fill=rgb("white"))
+        d.point([(x, bt + 9 + abs(i % 6 - 3))], fill=rgb(band))
+    for x in range(b0 + 3, b1, 6):
+        d.point([(x, bb - 8), (x - 1, bb - 7), (x + 1, bb - 7), (x, bb - 6)], fill=rgb(pale))
+    d.line([(b0, bt + 1), (b0, bb)], fill=rgb(band))
+    d.line([(b1, bt + 1), (b1, bb)], fill=rgb(band))
+    for i, x in enumerate(range(b0 + 1, b1, 3)):
+        d.line([(x, bb + 1), (x, bb + 3)], fill=rgb(band))
+        if i % 2 == 0:
+            d.rectangle([x - 1, bb + 4, x + 1, bb + 5], fill=rgb(pale if land != 1 else wet))
+    #  its ears, tall and curved (laid back as it draws breath; the near one flicks), pink inside
+    for ex, far in ((hx - 6, True), (hx - 1, False)):
+        if wind:
+            tip = (ex - 9, hy - 11)
+        else:
+            tip = (ex - 1 + (0 if far else chew * 2), hy - 18)
+        c = dark if far else wool
+        d.polygon([(ex - 3, hy - 4), ((ex - 4 + tip[0]) / 2 - 1, (hy - 4 + tip[1]) / 2), tip, ((ex + 3 + tip[0]) / 2 + 1, (hy - 5 + tip[1]) / 2), (ex + 3, hy - 5)], fill=rgb(c))
+        if not far:
+            d.line([(ex, hy - 6), ((ex + tip[0]) / 2, (hy - 6 + tip[1]) / 2 + 1), (tip[0], tip[1] + 3)], fill=rgb("#ff9bb3"))
+    #  its head: round, a fringe of curls on top, darker under its jaw
+    d.ellipse([hx - 9, hy - 8, hx + 8, hy + 9], fill=rgb(wool))
+    d.chord([hx - 9, hy - 8, hx + 8, hy + 9], 40, 150, fill=rgb(soft))
+    for x, y in ((hx - 5, hy - 8), (hx - 1, hy - 10), (hx + 3, hy - 8)):
+        d.ellipse([x - 3, y - 3, x + 3, y + 3], fill=rgb(lite))
+        d.arc([x - 3, y - 3, x + 3, y + 3], 30, 150, fill=rgb(soft))
+    #  its muzzle: pale, a dark nose with a slanted nostril, a split lip; chewing on a straw, or pursed with its cheeks full
+    puff = 1 if wind else 0
+    d.rounded_rectangle([hx + 3, hy - 2 - puff, hx + 17, hy + 8 + puff + chew], 5, fill=rgb(lite))
+    d.arc([hx + 3, hy - 1, hx + 17, hy + 9 + puff + chew], 30, 150, fill=rgb(soft))
+    d.rectangle([hx + 14, hy - 2 - puff, hx + 16, hy - 1 - puff], fill=rgb("#b98484" if land not in (3, 4) else deep))
+    d.line([(hx + 14, hy + 1), (hx + 15, hy)], fill=rgb(INK))
+    if wind:
+        d.ellipse([hx + 3, hy - 1, hx + 13, hy + 10], fill=rgb(lite))
+        d.arc([hx + 3, hy - 1, hx + 13, hy + 10], 20, 130, fill=rgb(soft))
+        d.point([(hx + 6, hy + 2), (hx + 7, hy + 2), (hx + 6, hy + 3)], fill=rgb("white"))
+        d.ellipse([hx + 15, hy + 2, hx + 18, hy + 6], fill=rgb(INK))
+        d.ellipse([hx + 18, hy + 1, hx + 23, hy + 6], fill=rgb(wet))
+        d.arc([hx + 18, hy + 1, hx + 23, hy + 6], 20, 130, fill=rgb(shade(wet, -0.35)))
+        d.point([(hx + 19, hy + 2), (hx + 20, hy + 2)], fill=rgb("white"))
+    else:
+        d.line([(hx + 16, hy + 1), (hx + 16, hy + 3), (hx + 14, hy + 5)], fill=rgb(INK))
+        d.line([(hx + 7, hy + 5 + chew), (hx + 14, hy + 5)], fill=rgb(INK))
+        d.point([(hx + 6, hy + 4 + chew)], fill=rgb(INK))
+        d.point([(hx + 12, hy + 6), (hx + 13, hy + 6)], fill=rgb("white"))
+        d.line([(hx + 10, hy + 6), (hx + 14 - chew * 2, hy + 11), (hx + 16 - chew * 3, hy + 14)], fill=rgb("#d9c070"))
+    #  its halter, in the colour of its blanket, with a bobble at its cheek
+    d.line([(hx + 5, hy - 3 - puff), (hx + 6, hy + 8 + puff)], fill=rgb(wet), width=2)
+    d.line([(hx - 7, hy + 4), (hx + 5, hy + 5)], fill=rgb(wet))
+    d.ellipse([hx - 9, hy + 3, hx - 5, hy + 7], fill=rgb(wet))
+    d.point([(hx - 8, hy + 4)], fill=rgb("white"))
+    #  its eye: big, half shut under a heavy lid with lashes, and a brow (flat: it is not impressed; down, as it draws breath)
+    d.rectangle([hx - 3, hy - 4, hx + 2, hy + 1], fill=rgb("white"))
+    d.rectangle([hx - 1, hy - 3, hx + 2, hy + 1], fill=rgb("#ff4d5e" if land in (3, 4) else INK))
+    d.point([(hx + 1, hy - 2)], fill=rgb("white"))
+    d.rectangle([hx - 3, hy - 4, hx + 2, hy - 3], fill=rgb(dark))
+    d.line([(hx - 5, hy - 1), (hx - 3, hy - 2), (hx + 3, hy - 2)], fill=rgb(INK))
+    d.line([(hx - 3, hy + 2), (hx + 1, hy + 2)], fill=rgb(soft))
+    d.line([(hx - 4, hy - 7 - puff), (hx + 3, hy - 6 + puff * 2)], fill=rgb(INK), width=2)
+    #  what its land lays on it: a flower at its ear, snow, embers in its wool, neon along its ear
+    if land == 0:
+        fx, fy = hx - 6, hy - 5
+        d.point([(fx, fy - 1), (fx - 1, fy), (fx + 1, fy), (fx, fy + 1)], fill=rgb("#ff7ab0"))
+        d.point([(fx, fy)], fill=rgb("#ffd84a"))
     if land == 1:
-        d.line([(cx - 6, 3 + dn), (cx + 8, 3 + dn)], fill=rgb("white"), width=2)
-    return edged(im, shade(liq, -0.65))
+        d.line([(14, 40), (b0 - 1, 39)], fill=rgb("white"), width=2)
+        d.line([(b0 + 3, bt - 1), (b1 - 3, bt - 1)], fill=rgb("white"), width=2)
+        d.line([(b1 + 1, 40), (42, 42)], fill=rgb("white"), width=2)
+        d.line([(hx - 6, hy - 11), (hx + 4, hy - 11)], fill=rgb("white"), width=2)
+    if land == 3:
+        for x, y in ((10, 50), (14, 60), (26, 63), (40, 52), (38, 62), (mid[0], mid[1] + 3), (hx - 4, hy + 1), (44, 66), (20, 66)):
+            d.point([(x, y)], fill=rgb("#ffb040"))
+            d.point([(x + 1, y), (x, y + 1)], fill=rgb("#ff5a1a"))
+    if land == 4:
+        d.line([(hx - 3, hy - 7), (hx - 2 + chew, hy - 15)] if not wind else [(hx - 4, hy - 6), (hx - 9, hy - 9)], fill=rgb("#ff2bd6"))
+        for x in range(12, 46, 8):
+            d.point([(x, 64 - abs(x - 29) // 6)], fill=rgb("#35e8ff"))
+    return edged(im, shade(dark, -0.65))
 
 
 def burr(land, step):
@@ -1496,7 +1761,7 @@ def cracks(n):
 
 
 def drop(n):
-    """A drop of what a spray bottle squirts (white: the game gives it its colour), and three pictures of its splash."""
+    """A drop of what a llama spits (white: the game gives it its colour), and three pictures of its splash."""
     im = Image.new("RGBA", (12, 12), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
     if n == 0:
@@ -2087,8 +2352,10 @@ def main():
     #  what she gathers in place of fish: four pictures of a red flame, then four of the rare blue one
     pictures["A_FLAME"] = [flame(gold, i) for gold in (False, True) for i in range(4)]
     #  the newer critters (a row for each land: two of it going, one of it flat), and the newer things in the way
-    pictures["C_BAT"] = [bat(land, i) if i < 2 else flat(bat(land, 1), 1.1, 0.35) for land in range(LANDS) for i in range(3)]
-    pictures["C_SPRAY"] = [spray(land, i) if i < 2 else flat(spray(land, 0)) for land in range(LANDS) for i in range(3)]
+    #  (the desert's bats and the wasteland's are vultures: bigger pictures, in the same places of the list)
+    flier = lambda land: vulture if land in (2, 5) else bat
+    pictures["C_BAT"] = [flier(land)(land, i) if i < 2 else flat(flier(land)(land, 1), 1.0 if land in (2, 5) else 1.1, 0.35) for land in range(LANDS) for i in range(3)]
+    pictures["C_LLAMA"] = [llama(land, i) if i < 3 else flat(llama(land, 0), 1.0, 0.3) for land in range(LANDS) for i in range(4)]   # (four of it: two chewing, one about to spit, one flat)
     pictures["C_BURR"] = [burr(land, i) if i < 2 else flat(burr(land, 0)) for land in range(LANDS) for i in range(3)]
     pictures["H_FALL"] = [faller(land) for land in range(LANDS)]
     pictures["H_LEAP"] = [leaper(col, i % 2, i >= 2) for col in POOLS for i in range(4)]

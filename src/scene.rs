@@ -218,6 +218,16 @@ impl Scene {
                 self.sb.jump(0.0, 1.0);
             }
             Ev::Chomp => self.chp.jump(1.0, 0.0),
+            Ev::Cut => {
+                self.bm.jump(0.0, 1.0);
+                self.shk.impulse(110.0);
+                self.lsq.impulse(-3.0);
+            }
+            Ev::BigCut => {
+                self.bm.jump(0.0, 1.0);
+                self.shk.impulse(220.0);
+                self.lsq.impulse(-4.0);
+            }
             Ev::Boom => {
                 self.bm.jump(0.0, 1.0);
                 self.shk.impulse(260.0);

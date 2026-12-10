@@ -2,12 +2,17 @@
 
 An endless side-scroller: Peek, a pixel-art cat girl, runs through six lands eating fish. One program with everything inside it (pictures, typeface, the songs).
 
-Besides the dust bunnies, robot vacuums and hopping cucumbers, further on there are bats that swoop down into her way and up out of it
-(run under one while it is high, or land on it while it is low), spray bottles that stand and squirt at where she is (keep moving), and
-burrs that roll, all spikes: those cannot be landed on, only jumped over (or bitten, slashed, or touched with a star). And more is in the
-way: things fall from above where a mark flashing on the ground says they will (a pine cone, an icicle, a rock, a stalactite, a sign,
-a rib: each land has its own), some ledges are cracked and crumble a moment after she lands on them, and in the pits of the cave, the city
-and the Barrens a blob of what the pit is full of leaps out again and again, so the jump over it has to be timed.
+Each land has its own critters. The meadow: dust bunnies and hopping cucumbers. The ice: those, and burrs that roll, all spikes (they
+cannot be landed on, only jumped over, or bitten, slashed, or touched with a star). The desert: all of those, cucumbers most of all, with
+vultures that swoop down into her way and up out of it (run under one while it is high, or land on it while it is low) and llamas that
+stand and spit at where she is (keep moving). The lava cave: nothing but bats, many of them, swooping as the vultures do. The neon city:
+nothing but robot vacuums. The Barrens: dust bunnies, cucumbers, burrs and vultures, all of them their own bones. And more is in the way:
+in the cave rock falls from above where a mark flashing on the ground says it will, some ledges are cracked and crumble a moment after she
+lands on them, and in the pits of the cave, the city and the Barrens a blob of what the pit is full of leaps out again and again, so the
+jump over it has to be timed.
+
+A fall into a pit costs a heart (and the size and speed that catnip, or the oni's mask, gave her), and she comes back in a bubble, floating over the nearest ground she can stand on: it can be steered a
+little, and bursts after a moment (or when she jumps), letting her down.
 
 At the far end of the Barrens, the last and hardest land, the Bone Dragon rises out of the ground: a wall of ribs on the right that spits
 bones. Peek picks up a bone lying in its arena and swings it (X or a click) to hit them back into its mouth; twenty hits and it falls to

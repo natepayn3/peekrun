@@ -35,6 +35,7 @@ pub fn draw(c: &mut Canvas, s: &mut Scene, g: &Game, k: &K) {
     drops(c, g, k);
     club(c, g, k, true);
     peek(c, s, g, k);
+    bubble(c, g, k);
     club(c, g, k, false);
     shots(c, g, k);
     blows(c, s, g, k);
@@ -750,6 +751,39 @@ fn pickups(c: &mut Canvas, g: &Game, k: &K) {
     }
 }
 
+/// The bubble she comes back in, out of a pit: round her, clear, a pale rim, a glint up and to the left and a smaller one low on the right;
+/// it swells as it comes, wobbles as it floats, flickers as its time runs out, and bursts in a ring of drops.
+fn bubble(c: &mut Canvas, g: &Game, k: &K) {
+    let K { cs, fx0, fy0, jy, time, cam, .. } = *k;
+    let p = &g.p;
+    let dot = cs / crate::scene::TILE_PX;
+    let (x, y) = (fx0 + (p.x - cam) * cs, fy0 + jy + (10.0 - p.y - 0.72) * cs);
+    let (pale, blue) = (hex(0xd8f1ff), hex(0x7cc8ff));
+    if p.bubble > 0.0 && g.state != OVER {
+        let age = crate::game::BUBBLE_S - p.bubble;
+        let grow = (age / 0.18).min(1.0);
+        let r = 1.08 * cs * (0.6 + 0.4 * grow);
+        let wob = 0.035 * sd(time * 300.0);
+        let (rx, ry) = (r * (1.0 + wob), r * (1.0 - wob));
+        if p.bubble > 0.4 || fract(time * 9.0) < 0.6 {
+            c.ellipse(x, y, r * 0.98, blue.o(0.13));
+            c.ring(x, y, rx, ry, 2.0 * dot, pale.o(0.9));
+            c.ring(x, y, rx - 2.5 * dot, ry - 2.5 * dot, 1.5 * dot, blue.o(0.45));
+            c.ellipse(x - rx * 0.5, y - ry * 0.52, 4.0 * dot, WHITE.o(0.9));
+            c.ellipse(x - rx * 0.68, y - ry * 0.28, 2.0 * dot, WHITE.o(0.8));
+            c.ellipse(x + rx * 0.5, y + ry * 0.55, 2.0 * dot, WHITE.o(0.5));
+        }
+    } else if p.burst < 0.3 {
+        let e = p.burst / 0.3;
+        let r = 1.08 * cs * (1.0 + 0.45 * e);
+        c.ring(x, y, r, r, 2.0 * dot * (1.0 - e), pale.o(0.8 * (1.0 - e)));
+        for n in 0..8 {
+            let a = n as f32 * 45.0 + 20.0;
+            speck(c, k, x + r * 1.05 * cd(a), y + r * 1.05 * sd(a) + 0.4 * cs * e * e, 3.0 - 1.5 * e, pale.o(1.0 - e));
+        }
+    }
+}
+
 /// A critter, dressed for the land it was born in. Over the ice: white and pale blue, snow on it. In the desert: the colour of sand, the
 /// cucumber a cactus with spines. In the cave: burnt black, cracked, and lit from inside. In the city: dark, with neon on it. In the wasteland
 /// they are their own bones. Each is pictures of the sheet (make_sprites.py's `bunny`, `vacuum` and `cucumber`): a row for the land, and across
@@ -779,14 +813,15 @@ fn critter(c: &mut Canvas, g: &Game, k: &K, i: usize, e: &crate::game::Foe) {
         2 => (1178.0, 50.0, 24.0, step, e.dir < 0.0),
         //  a cucumber hops on the spot (`dir` says how fast it is going, 0 to 1: it is long on its way up and down), its eyes on Peek
         3 => (1322.0, 36.0, 88.0, if e.dir > 0.45 { 1.0 } else { 0.0 }, g.p.x < e.x),
-        //  a bat flaps (quicker on its way up), and has a shadow on the ground under it
+        //  a bat flaps, and has a shadow on the ground under it (the desert's and the wasteland's are vultures: bigger, and slower to flap)
+        4 if matches!(e.land, 2 | 5) => (0.0, 60.0, 42.0, if fract(time * 3.5 + i as f32 * 0.37) < 0.5 { 0.0 } else { 1.0 }, false),
         4 => (0.0, 40.0, 30.0, if fract(time * 7.0 + i as f32 * 0.37) < 0.5 { 0.0 } else { 1.0 }, false),
-        //  a spray bottle squeezes just before it squirts, and a bead swells at its nozzle
-        5 => (0.0, 30.0, 46.0, if Game::squirt(g.clock, e.id) > crate::game::SQUIRT_S - 0.4 { 1.0 } else { 0.0 }, e.dir < 0.0),
+        //  a llama chews, and draws its head back just before it spits, a bead swelling at its lips
+        5 => (0.0, 74.0, 88.0, if Game::squirt(g.clock, e.id) > crate::game::SQUIRT_S - 0.4 { 2.0 } else if fract(time * 1.6 + i as f32 * 0.37) < 0.5 { 0.0 } else { 1.0 }, e.dir < 0.0),
         //  a burr rolls
         _ => (0.0, 38.0, 38.0, if fract((e.x * 1.7).abs()) < 0.5 { 0.0 } else { 1.0 }, false),
     };
-    let frame = if dead { 2.0 } else { frame };
+    let frame = if !dead { frame } else if e.k == 5 { 3.0 } else { 2.0 };
     //  (its shadow on the ground under it: none over a pit)
     if !dead {
         if let Some(floor) = g.floor(e.x).filter(|f| *f <= e.y + 0.01) {
@@ -796,7 +831,7 @@ fn critter(c: &mut Canvas, g: &Game, k: &K, i: usize, e: &crate::game::Foe) {
     //  (the newer ones are among the world's pictures: where each is, is in atlas.rs)
     let rect = match e.k {
         4 => at::C_BAT[e.land.min(5) as usize * 3 + frame as usize],
-        5 => at::C_SPRAY[e.land.min(5) as usize * 3 + frame as usize],
+        5 => at::C_LLAMA[e.land.min(5) as usize * 4 + frame as usize],
         6 => at::C_BURR[e.land.min(5) as usize * 3 + frame as usize],
         _ => [frame * w, top + land * h, w, h],
     };
@@ -827,7 +862,7 @@ fn critter(c: &mut Canvas, g: &Game, k: &K, i: usize, e: &crate::game::Foe) {
     sprite(c, k, x, y - (h / 2.0 - 1.0) * dot, rect, flip);
 }
 
-/// What the spray bottles squirt: drops in the air (the colour of what is in the bottle, which is the land's), and the splash where one came down.
+/// What the llamas spit: drops in the air (the colour of the blanket on its back, which is the land's), and the splash where one came down.
 fn drops(c: &mut Canvas, g: &Game, k: &K) {
     const WET: [u32; 6] = [0x5ab8f0, 0x9fe0ff, 0xf0c060, 0xff7a2a, 0x35e8ff, 0xa6d63a];
     let tint = |x: f32| {
@@ -1608,19 +1643,21 @@ fn blade(c: &mut Canvas, g: &Game, k: &K, behind: bool) {
     //  how far the slash reaches, from her middle, in the view's pixels: her own width and a critter's, and the sword's
     let far = (0.3 + 0.4 + if long { SLASH_FAR } else { SLASH_NEAR }) * TILE_PX;
     if f == 1 {
-        //  the sweep: round her front, from behind her to where the sword is now, red, brighter and thicker towards the sword, a pale
-        //  edge along it; with the katana, long and flat, and the katana at the end of it
+        //  the sweep, red, brighter and thicker towards the sword, a pale edge along it. Her own sword's is slight: a thin trail in
+        //  front of her only, over the blade's outer half where it has just come down from, soon gone. The katana's goes round her front from behind her to where
+        //  the sword is now, long and flat, with the katana at the end of it
         let (sx, sy) = scr(k, px, fy - 20.0);
-        let fade = 1.0 - e * 0.5;
-        let (rx, ry) = (far, if long { 20.0 } else { 13.0 });
-        let mut b = 205.0;
+        let fade = 1.0 - e * if long { 0.5 } else { 0.7 };
+        let (rx, ry) = if long { (far, 20.0) } else { (far * 0.86, -17.0) };
+        let (from, most, thin, bright) = if long { (205.0, 8.0, 2.0, 1.0) } else { (82.0, 3.2, 1.0, 0.8) };
+        let mut b = from;
         while b > 8.0 {
-            let w = 1.0 - (b - 8.0) / 197.0;
+            let w = 1.0 - (b - 8.0) / (from - 8.0);
             let (x0, y0, x1, y1) = (cd(b) * rx * p.dir, sd(b) * ry, cd(b - 15.0) * rx * p.dir, sd(b - 15.0) * ry);
-            let thick = (2.0 + if long { 8.0 } else { 5.0 } * w) * dot;
-            c.line(sx + x0 * dot, sy + y0 * dot, sx + x1 * dot, sy + y1 * dot, thick, red.o((0.3 + 0.7 * w) * fade));
-            if w > 0.35 {
-                c.line(sx + x0 * dot, sy + (y0 - 1.0) * dot, sx + x1 * dot, sy + (y1 - 1.0) * dot, thick * 0.35, pale.o(w * fade));
+            let thick = (thin + most * w) * dot;
+            c.line(sx + x0 * dot, sy + y0 * dot, sx + x1 * dot, sy + y1 * dot, thick, red.o((0.3 + 0.7 * w) * fade * bright));
+            if w > if long { 0.35 } else { 0.6 } {
+                c.line(sx + x0 * dot, sy + (y0 - 1.0) * dot, sx + x1 * dot, sy + (y1 - 1.0) * dot, thick * 0.35, pale.o(w * fade * bright));
             }
             b -= 14.0;
         }
@@ -1654,7 +1691,58 @@ fn bursts(c: &mut Canvas, s: &Scene, g: &Game, k: &K) {
         }
     }
     let bm = s.bm.x.clamp(0.0, 1.0);
-    if bm < 0.985 {
+    if bm < 0.985 && g.cut > 0 {
+        //  her sword's, and bigger, her red katana's: no word, but the trail of the swing, as a blade's is drawn. A ring seen nearly edge on (a wide, low ellipse,
+        //  its far side a little raised), most of the way round: thin as a hair where it starts, behind and above, over the top to the
+        //  front, where it swells into a thick white-hot band with a red glow round it, and back along the underside, drawn out to a
+        //  point; a few hairlines beside the thick of it. It is drawn round in the first of its time, then thins and goes.
+        let (red, deep, pale) = (hex(0xff3b4a), hex(0xb0182a), hex(0xffe0d8));
+        let q = bm;
+        let fade = (1.6 * (1.0 - q)).min(1.0);
+        let side = if g.p.x <= g.sx { 1.0 } else { -1.0 };
+        let big = if g.cut == 2 { 1.7 } else { 1.0 };
+        let (rx, ry) = ((1.75 + 0.25 * q) * cs * big, (0.58 + 0.06 * q) * cs * big);
+        let (ox, oy) = (x - side * 0.35 * cs * big, y);
+        let (tc, ts) = (cd(-9.0), sd(-9.0));
+        //  (a point of the ring: `a` round it from its far end, clockwise as the screen has it; `m` how much bigger than the ring)
+        let pt = |a: f32, m: f32| {
+            let (ex, ey) = (rx * m * cd(a), ry * m * sd(a));
+            (ox + side * (ex * tc - ey * ts), oy + ex * ts + ey * tc)
+        };
+        //  (how thick it is, `t` of the way along: a hair over the top, swelling to its thickest under the front, then tapering away)
+        let thick = |t: f32| {
+            let rise = ((t - 0.3) / 0.28).clamp(0.0, 1.0);
+            let fall = ((1.0 - t) / 0.42).clamp(0.0, 1.0);
+            0.035 + 0.965 * (rise * rise * (3.0 - 2.0 * rise)) * fall.powf(1.4)
+        };
+        let shown = (q * 4.5).min(1.0);
+        let n = 44;
+        let (from, round) = (212.0, 318.0);
+        for (wide, col) in [(1.9, deep.o(0.28 * fade)), (1.25, red.o(0.85 * fade)), (0.8, pale.o(fade)), (0.5, WHITE.o(fade))] {
+            for i in 0..n {
+                let (t0, t1) = (i as f32 / n as f32, (i + 1) as f32 / n as f32);
+                if t0 >= shown {
+                    break;
+                }
+                let w = thick((t0 + t1) / 2.0) * 0.36 * cs * big * wide * (1.0 - 0.5 * q);
+                //  (the hair of it is only red: no glow, no white)
+                if w < 0.6 || (wide < 1.0 && thick((t0 + t1) / 2.0) < 0.12) {
+                    continue;
+                }
+                let ((x0, y0), (x1, y1)) = (pt(from + round * t0, 1.0), pt(from + round * t1, 1.0));
+                c.line(x0, y0, x1, y1, w, col);
+            }
+        }
+        //  (hairlines: outside the thick of it, and one trailing off inside)
+        for (m, t_from, t_to, col) in [(1.1f32, 0.5f32, 0.86f32, pale), (1.17, 0.56, 0.8, red), (0.9, 0.62, 0.98, red)] {
+            let mut t = t_from;
+            while t < t_to.min(shown) {
+                let ((x0, y0), (x1, y1)) = (pt(from + round * t, m), pt(from + round * (t + 0.03), m));
+                c.line(x0, y0, x1, y1, 1.2 * u * big, col.o(0.7 * fade));
+                t += 0.03;
+            }
+        }
+    } else if bm < 0.985 {
         c.ellipse(x, y, (0.5 + 2.2 * bm) * cs, WHITE.o(0.85 * (1.0 - bm * 2.2).clamp(0.0, 1.0)));
         let r1 = (0.4 + 2.6 * bm * (2.0 - bm)) * cs;
         c.ring(x, y, r1, r1, 7.0 * u * (1.0 - bm), k.goldc.o(0.9 * (1.0 - bm)));
