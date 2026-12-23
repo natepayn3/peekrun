@@ -154,7 +154,7 @@ impl Play {
             play.game.nite = if w == 1 { 1.0 } else { 0.0 };
             play.kept = false;
         }
-        if let Some(v) = said("demo").and_then(|v| v.trim().chars().next()).filter(|c| c.is_ascii_digit() || *c == 'b' || *c == 'e' || *c == 'n') {
+        if let Some(v) = said("demo").and_then(|v| v.trim().chars().next()).filter(|c| c.is_ascii_digit() || matches!(c, 'b' | 'e' | 'f' | 'n')) {
             play.game.demo(v, said("land").and_then(|l| l.trim().parse().ok()));
             play.audio.muted = true;
         }
@@ -304,7 +304,7 @@ struct App {
 impl App {
     fn hands(&mut self) -> Hands {
         let h = |k: &str| self.held.contains(k);
-        let mut hands = Hands { left: h("Left") || h("a"), right: h("Right") || h("d"), jump: h("space") || h("Up") || h("w") || h("z"), high: h("space") || h("Up") || h("w"), pad: None };
+        let mut hands = Hands { left: h("Left") || h("a"), right: h("Right") || h("d"), jump: h("space") || h("Up") || h("w") || h("z"), high: h("space") || h("Up") || h("w"), down: h("Down") || h("s"), pad: None };
         // what the fingers hold, where each is now: a thumb slid from one arrow to the other turns her round
         let (w, hh, _) = self.size();
         let mut on = [false; 4];
@@ -313,14 +313,18 @@ impl App {
                 match self.play.scene.pad_at(x, y, w, hh, &self.play.game) {
                     Some(scene::Pad::Left) => on[0] = true,
                     Some(scene::Pad::Right) => on[1] = true,
+                    Some(scene::Pad::Up) => (on[0], hands.high) = (true, true),
+                    Some(scene::Pad::Down) => (on[1], hands.down) = (true, true),
                     Some(scene::Pad::Jump) => on[2] = true,
                     Some(scene::Pad::Bite) => on[3] = true,
                     _ => {}
                 }
             }
         }
-        hands.left |= on[0];
-        hands.right |= on[1];
+        if !self.play.game.airborne() {
+            hands.left |= on[0];
+            hands.right |= on[1];
+        }
         self.play.scene.held = on;
         hands.jump |= on[2];
         hands.high |= on[2];
@@ -328,7 +332,7 @@ impl App {
             while g.next_event().is_some() {}
             if let Some((_, p)) = g.gamepads().next() {
                 use gilrs::{Axis, Button};
-                hands.pad = Some(Pad { lx: p.value(Axis::LeftStickX), left: p.is_pressed(Button::DPadLeft), right: p.is_pressed(Button::DPadRight), a: p.is_pressed(Button::South), x: p.is_pressed(Button::West) || p.is_pressed(Button::East), start: p.is_pressed(Button::Start) });
+                hands.pad = Some(Pad { lx: p.value(Axis::LeftStickX), ly: p.value(Axis::LeftStickY), up: p.is_pressed(Button::DPadUp), left: p.is_pressed(Button::DPadLeft), right: p.is_pressed(Button::DPadRight), a: p.is_pressed(Button::South), x: p.is_pressed(Button::West) || p.is_pressed(Button::East), down: p.is_pressed(Button::DPadDown) || p.value(Axis::LeftStickY) < -0.6, start: p.is_pressed(Button::Start) });
             }
         }
         hands
@@ -484,7 +488,7 @@ impl App {
             Some(scene::Pad::Pause) => self.play.game.pause(),
             Some(scene::Pad::Bite) => self.play.game.act(),
             Some(scene::Pad::Jump) => self.play.game.key_down("space"),
-            Some(scene::Pad::Left | scene::Pad::Right) => {}
+            Some(scene::Pad::Left | scene::Pad::Right | scene::Pad::Up | scene::Pad::Down) => {}
             None => {
                 self.pointer = (x, y);
                 self.press(el);
@@ -803,7 +807,7 @@ fn main() {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("Peek Run: an endless run, for fish.\n\n  peekrun                                     the game\n  peekrun --shot FILE [--at S] [--size WxH]   a picture of it after S seconds, drawn off the screen\n  peekrun --bench [N]                         how long N frames take to make ready\n\nKeys: Left/Right or A/D run · Space, Up, W or Z jump (hold it to jump higher) · X, F or a click bite, as a shark (or swing the bone, at the dragon)\n      P or Esc pause · R start over · M sound · Enter start · Q close");
+        println!("Peek Run: an endless run, for fish.\n\n  peekrun                                     the game\n  peekrun --shot FILE [--at S] [--size WxH]   a picture of it after S seconds, drawn off the screen\n  peekrun --bench [N]                         how long N frames take to make ready\n\nKeys: Left/Right or A/D run · Space, Up, W or Z jump (hold it to jump higher) · Down or S drop through a ledge · X, F or a click bite, as a shark (or swing the bone, at the dragon)\n      P or Esc pause · R start over · M sound · Enter start · Q close");
         return;
     }
     if args.iter().any(|a| a == "--shot" || a == "--bench") {

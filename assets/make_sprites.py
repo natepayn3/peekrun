@@ -4,7 +4,7 @@
 
 Five poses across (0 standing, 1 and 2 running, 3 rising, 4 falling) and ten rows down: her face as it is, happy (a fish), hurt; then as a shark
 (a shark's hood with a fin and teeth round her face, a shark's tail), and the shark biting (her mouth wide and full of teeth); then the same five
-facing left. Under them, the six pictures of the shark's bite (see `bite`). It also draws the program's icon (peekrun.svg) from the same
+facing left. (The shark's bite is drawn by shark.py.) It also draws the program's icon (peekrun.svg) from the same
 picture. Run it again after changing a picture:  python3 make_sprites.py [folder]  (needs Pillow; the game itself does not: both files are kept
 beside it; with a folder, they are written there instead, to look at them first).
 
@@ -894,86 +894,8 @@ def swing_hand(pose):
     return (round(px + SHIFT - 23.5), round(CH - py))
 
 
-#  The shark's bite: a shark's head that comes out ahead of her, opens wide and snaps shut. Six pictures, BW x BH pixels each, facing right (the
-#  game turns them round), two across, under her own rows of the sheet. Each is drawn whole on the grid, pixel by pixel as she is: nothing in the
-#  game turns or bends them. Its jaws meet at HINGE.
-BW, BH = 96, 66
-HINGE = (20, 36)
-BITE = [0, 13, 27, 40, 18, -1]        # how wide its jaws are in each (degrees; -1: shut on something, with the sparks of it)
-BITE_OUTLINE = "#1f3048"
-
-
-def bite(gape):
-    im = Image.new("RGBA", (BW, BH), (0, 0, 0, 0))
-    d = ImageDraw.Draw(im)
-    snap = gape < 0
-    gape = max(gape, 0)
-    up, lo = -0.42 * gape, 0.58 * gape
-
-    def at(pts, deg):
-        c, s_ = math.cos(math.radians(deg)), math.sin(math.radians(deg))
-        return [(HINGE[0] + x * c - y * s_, HINGE[1] + x * s_ + y * c) for x, y in pts]
-
-    def poly(pts, deg, c):
-        d.polygon(at(pts, deg), fill=rgb(c))
-
-    def line(pts, deg, c, w=1):
-        d.line(at(pts, deg), fill=rgb(c), width=w)
-
-    def dot(x, y, deg, c, r=0):
-        (x, y), = at([(x, y)], deg)
-        x, y = round(x), round(y)
-        d.rectangle([x - r, y - r, x + r, y + r], fill=rgb(c))
-
-    #  down its throat: dark between the jaws, and a tongue on the lower one
-    if gape > 0:
-        d.polygon(at([(-4, -2), (30, 0), (56, 1)], up) + at([(52, 3), (30, 4), (-4, 4)], lo), fill=rgb("mouth_in"))
-        d.polygon(at([(-6, -8), (14, 0)], up) + at([(14, 4), (-6, 10)], lo), fill=rgb("#5c1028"))
-        poly([(6, 3), (20, -1 - gape * 0.06), (38, 0), (44, 3)], lo, "tongue")
-        line([(12, 2), (36, 1)], lo, "mouth")
-    #  its lower jaw: pale, darker under its chin, a rim of gum, and teeth standing up
-    poly([(-8, 2), (52, 3), (55, 6), (50, 10), (36, 14), (12, 15), (-6, 10)], lo, "belly")
-    poly([(-6, 10), (12, 15), (36, 14), (50, 10), (40, 11), (12, 12)], lo, "shark_l")
-    line([(0, 3), (52, 4)], lo, "mouth")
-    for n in range(7):
-        x = 6 + n * 6.5
-        poly([(x, 3), (x + 4, 3), (x + 2, -2 if n % 2 == 0 else -1)], lo, "white")
-    #  its head: a fin on its back, the snout, a darker back and a pale underside, gum and teeth, gills, a nostril, and an eye that means it
-    poly([(-6, -20), (-16, -38), (-9, -39), (12, -24)], up, "shark_d")
-    line([(-14, -36), (4, -24)], up, "shark_dd")
-    poly([(-10, 1), (-12, -18), (0, -25), (16, -27), (34, -23), (50, -14), (60, -5), (61, -1), (57, 1)], up, "shark")
-    poly([(-12, -18), (0, -25), (16, -27), (34, -23), (50, -14), (60, -5), (48, -10), (32, -18), (14, -21), (-2, -19), (-11, -12)], up, "shark_d")
-    line([(2, -24), (16, -26), (32, -22)], up, "shark_l")
-    poly([(4, 1), (57, 1), (61, -1), (58, -4), (40, -5), (20, -4)], up, "belly")
-    line([(0, 0), (56, 0)], up, "mouth")
-    for n in range(8):
-        x = 4 + n * 6.5
-        poly([(x, 1), (x + 4, 1), (x + 2, 6 if n % 2 == 0 else 5)], up, "white")
-    for n in range(3):
-        line([(-2 - n * 4, -15), (-4 - n * 4, -6)], up, "shark_dd")
-    dot(55, -5, up, "shark_dd")
-    #  the eye: white, a dark pupil looking where it bites, a glint, and a heavy brow
-    for (x, y) in [(31, -15), (32, -15), (33, -15), (30, -14), (31, -14), (32, -14), (33, -14), (34, -14), (30, -13), (31, -13), (32, -13), (33, -13), (34, -13), (31, -12), (32, -12), (33, -12)]:
-        dot(x, y, up, "white")
-    for (x, y) in [(32, -14), (33, -14), (32, -13), (33, -13)]:
-        dot(x, y, up, "pupil")
-    dot(33, -14, up, "white")
-    line([(27, -18), (36, -15)], up, "pupil", 2)
-    #  a dark outline round it all
-    out = im.copy()
-    o = rgb(BITE_OUTLINE)
-    for y in range(BH):
-        for x in range(BW):
-            if im.getpixel((x, y))[3] == 0 and any(im.getpixel((x + dx, y + dy))[3] for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)) if 0 <= x + dx < BW and 0 <= y + dy < BH):
-                out.putpixel((x, y), o)
-    #  shut on something: sparks fly from between its teeth
-    if snap:
-        do = ImageDraw.Draw(out)
-        hx, hy = HINGE[0] + 60, HINGE[1] + 1
-        for a, r0, r1, c in [(-62, 5, 12, "white"), (-34, 6, 15, "bell"), (-8, 7, 14, "white"), (20, 6, 15, "bell"), (48, 5, 12, "white"), (-48, 14, 17, "bell"), (6, 16, 19, "white"), (34, 15, 18, "white")]:
-            ca, sa = math.cos(math.radians(a)), math.sin(math.radians(a))
-            do.line([(hx + r0 * ca * 0.8, hy + r0 * sa), (hx + r1 * ca * 0.8, hy + r1 * sa)], fill=rgb(c), width=1)
-    return out
+#  (Three rows of the sheet left empty, where the shark's bite was: it is drawn by shark.py now, and packed with the rest.)
+BH = 66
 
 
 #  A fish to eat, its nose to the left: FW x FH pixels, four pictures of it across (its tail up, its tail down, then turning away: three
@@ -2316,7 +2238,7 @@ def pad_small(kind):
 def main():
     where = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.abspath(__file__))
     rows = CH * len(ROWS) * 2
-    bites = BH * ((len(BITE) + 1) // 2)
+    bites = BH * 3
     top = rows + bites + FH * len(FISH)       # where the critters start
     sheet = Image.new("RGBA", (CW * 5, top + LANDS * (BUN[1] + VAC[1] + CUC[1]) + 3 * ITEM + 3 * POOL[1] + ICE[1] + 28 + 22 + 56 + 16 + 16 + 26 + LANDS * DECO + 2 * TPAD + 28), (0, 0, 0, 0))
     for f, (face, shark) in enumerate(ROWS):
@@ -2324,8 +2246,6 @@ def main():
             img = picture(pose, face, shark)
             sheet.paste(img, (i * CW, f * CH))
             sheet.paste(img.transpose(Image.FLIP_LEFT_RIGHT), (i * CW, (f + len(ROWS)) * CH))
-    for i, gape in enumerate(BITE):
-        sheet.paste(bite(gape), (i % 2 * BW, rows + i // 2 * BH))
     for r, colours in enumerate(FISH):
         for i, (wide, wag) in enumerate(FISH_POSES):
             sheet.paste(fish(*colours, wide, wag), (i * FW, rows + bites + r * FH))
@@ -2388,14 +2308,6 @@ def main():
     #  (and no taller than it is wide: a sheet over 4096 either way is more than some phones' graphics will take)
     import make_world
     pictures = make_world.everything()
-    #  (her swing: three pictures for each face, facing right)
-    pictures["P_SWING"] = [picture(pose, face, shark) for face, shark in ROWS for pose in SWING]
-    #  Akane, as Peek is in her own rows and her swing: five poses for each face, facing right (the game turns them round), and her swing
-    use("oni")
-    pictures["A_BODY"] = [picture(pose, face, shark) for face, shark in ROWS for pose in POSES]
-    pictures["A_SWING"] = [picture(pose, face, shark) for face, shark in ROWS for pose in SWING]
-    use("peek")
-    #  and the two of them to choose from: Peek dim and lit, Akane dim and lit
     #  her sword, as the bone is: sixteen pictures of it, turned; in a bubble to pick up, in place of the shark; and small, beside how long it lasts
     pictures["A_BLADE"] = [katana(t * 22.5) for t in range(16)]
     pictures["A_ITEM"] = [item("katana", "#ff3b4a", i) for i in range(2)]
@@ -2421,9 +2333,19 @@ def main():
     pictures["H_LEAP"] = [leaper(col, i % 2, i >= 2) for col in POOLS for i in range(4)]
     pictures["H_CRACK"] = [cracks(i) for i in range(2)]
     pictures["H_DROP"] = [drop(i) for i in range(4)]
-    pictures["WHO_CHIP"] = [chip(who, lit) for who in ("peek", "oni") for lit in (False, True)]
+    #  the two who run, drawn whole in every pose (heroes.py): Peek, Peek with her shark's head up, Akane; and their faces to choose by
+    import heroes
+    import shark
+    import flyer
+    pictures["BITE"], bite_at = shark.everything()
+    pictures["GIRL"], feet, hands, heels = heroes.everything()
+    #  the dragon on the wing, for Akane (flyer.py)
+    pictures.update(flyer.everything())
+    pictures["WHO_CHIP"] = [heroes.chip(who, lit) for who in ("peek", "oni") for lit in (False, True)]
     consts = dict(__import__("make_dragon").CONSTS)
-    consts["P_SWING_HAND"] = [swing_hand(pose) for pose in SWING]
+    consts["BITE_AT"] = bite_at
+    consts.update(flyer.CONSTS)
+    consts["GIRL_FOOT"], consts["GIRL_HANDS"], consts["GIRL_HEELS"] = feet, hands, heels
     consts["P_SWING_BONE"] = [(pose["bone"], 0) for pose in SWING]
     spots, deep = make_world.pack(pictures, 256, 1792)
     whole = Image.new("RGBA", (2048, max(sheet.height, deep)), (0, 0, 0, 0))

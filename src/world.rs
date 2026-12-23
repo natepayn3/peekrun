@@ -5,7 +5,7 @@ use crate::fx::{Particles, Shape};
 use crate::game::{Game, GRAB_S, OVER, PLAY, SHOT_G, SLASH_FAR, SLASH_NEAR, SWING_S, VICTORY, WON};
 use crate::scene::{cd, fract, md, pk, rnd, sd, Scene, K};
 
-/// How tall the sheet of pictures is, in its own pixels: ten rows of her, 66 each, three of the bite, two of fish, and the critters (see `critter`).
+/// How tall the sheet of pictures is, in its own pixels: ten rows of her, 66 each, three left empty, two of fish, and the critters (see `critter`).
 use crate::atlas::{self as at, SHEET_H, SHEET_W};
 use crate::scene::TILE_PX;
 
@@ -21,42 +21,69 @@ pub fn sprite(c: &mut Canvas, k: &K, x: f32, y: f32, at: [f32; 4], flip: bool) {
 }
 
 pub fn draw(c: &mut Canvas, s: &mut Scene, g: &Game, k: &K) {
-    backdrop(c, s, g, k);
-    haze(c, g, k);
+    //  (in the air the far-off goes by under them, and the ground drops out of the view: see flight_art.rs)
+    let far = air::sky_k(g, k);
+    backdrop(c, s, g, &far);
+    haze(c, g, &far);
     weather(c, s, g, k);
-    ground(c, g, k);
-    hazards(c, s, g, k);
-    dragon(c, g, k);
+    air::clouds(c, g, k, false);
+    let flown = g.fly.as_ref().zip(g.dragon.as_ref());
+    let bursting = flown.filter(|(_, d)| d.phase == 1 && d.t < 2.0);
+    if let Some((f, d)) = bursting {
+        air::dragon(c, k, f, d);
+    }
+    let under = K { jy: k.jy + air::sunk(g) * k.cs / TILE_PX, ..*k };
+    if air::sunk(g) < 149.0 {
+        ground(c, g, &under);
+        hazards(c, s, g, &under);
+    }
+    if let (Some((f, d)), None) = (flown, bursting) {
+        air::warnings(c, k, f, d);
+        air::dragon(c, k, f, d);
+    }
+    dragon(c, g, &under);
     lava(c, g, k);
     pickups(c, g, k);
     for (i, e) in g.foes_seen().enumerate() {
         critter(c, g, k, i, e);
     }
     drops(c, g, k);
-    her_shadow(c, g, k);
-    //  (a second jump, off nothing: she goes right round, head over heels, an eighth of a turn at a time)
+    if !g.airborne() {
+        her_shadow(c, g, k);
+    }
+    air::clouds(c, g, k, true);
+    air::aura(c, g, k);
+    //  (a second jump, off nothing: she goes right round, head over heels, an eighth of a turn at a time; there are pictures of her doing it,
+    //  what she holds is turned with her)
     let spin = g.p.spin > 0.0;
     if spin {
         let eighths = ((1.0 - g.p.spin / crate::game::SPIN_S) * 8.0).floor();
-        let (x, y) = (((g.p.x - k.cam) * TILE_PX).round(), vy(g.p.y) - 24.0 * if g.p.big > 0.0 { 1.5 } else { 1.0 });
+        let (x, y) = (((g.p.x - k.cam) * TILE_PX).round(), vy(g.p.y) - 29.0 * if g.p.big > 0.0 { 1.5 } else { 1.0 });
         let (x, y) = scr(k, x, y);
         c.push_turn(x, y, eighths * 45.0 * g.p.dir);
     }
-    club(c, g, k, true);
-    peek(c, s, g, k);
-    if !spin {
-        bubble(c, g, k);
-    }
-    club(c, g, k, false);
+    club(c, s, g, k, true);
     if spin {
         c.pop();
     }
+    peek(c, s, g, k);
+    bubble(c, g, k);
+    if !spin {
+        club(c, s, g, k, false);
+    }
     breath(c, g, k);
     shots(c, g, k);
+    if let Some((f, d)) = flown {
+        air::shots(c, g, k);
+        air::beam(c, k, f, d);
+    }
     blows(c, s, g, k);
     bursts(c, s, g, k);
     edges(c, s, g, k);
 }
+
+#[path = "flight_art.rs"]
+mod air;
 
 /// How much of each land is here: the meadow's is what the others leave.
 fn lands_here(k: &K) -> [f32; 6] {
@@ -349,7 +376,7 @@ fn backdrop(c: &mut Canvas, _s: &Scene, g: &Game, k: &K) {
         let drop = ((1.0 - rnd(f + 90.0)) * 76.0).round();
         for (land, pic) in [(0, 0), (1, 1), (2, 2), (5, 3)] {
             let r = at::MOUNTAIN[pic];
-            put(c, k, mx - r[2] / 2.0, vh - r[3] + drop, r, i % 2 == 1, mf[land], night);
+            put(c, k, mx - r[2] / 2.0, vh - r[3] + drop + (k.sink * 0.22).round(), r, i % 2 == 1, mf[land], night);
         }
     }
     for i in 0..5 {
@@ -361,7 +388,7 @@ fn backdrop(c: &mut Canvas, _s: &Scene, g: &Game, k: &K) {
     for i in 0..7 {
         let f = i as f32;
         let hx = at_x(md(f * 4.4 - cam * 0.3, 30.8) - 6.0);
-        let top = vh + (0.6 * px - (2.4 + 1.8 * rnd(f + 70.0)) * px).round();
+        let top = vh + (k.sink * 0.5).round() + (0.6 * px - (2.4 + 1.8 * rnd(f + 70.0)) * px).round();
         for land in 0..6 {
             let r = at::HILL[land];
             put(c, k, hx - r[2] / 2.0, top, r, i % 2 == 1, hf[land], night);
@@ -376,7 +403,7 @@ fn backdrop(c: &mut Canvas, _s: &Scene, g: &Game, k: &K) {
         let tx = at_x(md(f * 3.1 + 1.4 * rnd(f + 120.0) - cam * 0.45, 27.9) - 4.0);
         let size = if rnd(f + 130.0) > 0.5 { 0 } else { 1 };
         let drop = (rnd(f + 140.0) * 22.0).round();
-        let stand = |c: &mut Canvas, r: [f32; 4], alpha: f32, tint: [f32; 3]| put(c, k, tx - (r[2] / 2.0).floor(), vh - r[3] + drop, r, i % 2 == 1, alpha, tint);
+        let stand = |c: &mut Canvas, r: [f32; 4], alpha: f32, tint: [f32; 3]| put(c, k, tx - (r[2] / 2.0).floor(), vh - r[3] + drop + (k.sink * 0.72).round(), r, i % 2 == 1, alpha, tint);
         stand(c, at::TREE[size], lands[0], night);
         stand(c, at::FIR[size], bi[1], night);
         stand(c, at::SAGUARO[size], bi[2], night);
@@ -400,7 +427,7 @@ fn backdrop(c: &mut Canvas, _s: &Scene, g: &Game, k: &K) {
             } else {
                 (at::CROSS[(o % 4 == 3) as usize], rnd(f + 320.0) < 0.5)
             };
-            put(c, k, ox - (r[2] / 2.0).floor(), vh - r[3] + drop, r, flip, bi[5], night);
+            put(c, k, ox - (r[2] / 2.0).floor(), vh - r[3] + drop + k.sink.round(), r, flip, bi[5], night);
         }
     }
 
@@ -777,12 +804,12 @@ fn bubble(c: &mut Canvas, g: &Game, k: &K) {
     let K { cs, fx0, fy0, jy, time, cam, .. } = *k;
     let p = &g.p;
     let dot = cs / crate::scene::TILE_PX;
-    let (x, y) = (fx0 + (p.x - cam) * cs, fy0 + jy + (10.0 - p.y - 0.72) * cs);
+    let (x, y) = (fx0 + (p.x - cam) * cs, fy0 + jy + (10.0 - p.y - 1.08) * cs);
     let (pale, blue) = (hex(0xd8f1ff), hex(0x7cc8ff));
     if p.bubble > 0.0 && g.state != OVER {
         let age = crate::game::BUBBLE_S - p.bubble;
         let grow = (age / 0.18).min(1.0);
-        let r = 1.08 * cs * (0.6 + 0.4 * grow);
+        let r = 1.42 * cs * (0.6 + 0.4 * grow);
         let wob = 0.035 * sd(time * 300.0);
         let (rx, ry) = (r * (1.0 + wob), r * (1.0 - wob));
         if p.bubble > 0.4 || fract(time * 9.0) < 0.6 {
@@ -795,7 +822,7 @@ fn bubble(c: &mut Canvas, g: &Game, k: &K) {
         }
     } else if p.burst < 0.3 {
         let e = p.burst / 0.3;
-        let r = 1.08 * cs * (1.0 + 0.45 * e);
+        let r = 1.42 * cs * (1.0 + 0.45 * e);
         c.ring(x, y, r, r, 2.0 * dot * (1.0 - e), pale.o(0.8 * (1.0 - e)));
         for n in 0..8 {
             let a = n as f32 * 45.0 + 20.0;
@@ -912,83 +939,113 @@ fn drops(c: &mut Canvas, g: &Game, k: &K) {
 /// Peek, as a pixel-art cat girl: one picture of her sheet (peek.png, drawn by make_sprites.py: five poses across, and down it her face as it is,
 /// happy and hurt, then as a shark and as a shark biting, then the same five facing left). A tile and a half tall, standing on her feet, and blinking
 /// while nothing can hurt her. Then, as a shark, her bite.
+/// How many pictures there are of each of them (heroes.py's `ORDER`): she stands (4), blinks, runs (8), runs for joy (8), rises, hangs, falls (2),
+/// is hurt, has won (2), bends down, swings (3), goes head over heels (8), flies (4), climbs, dives, and swings in the air (3).
+const GIRL_N: usize = 49;
+
+/// How much bigger she is than she was: she grows in two steps, not smoothly, so that her pixels stay pixels.
+fn grown(s: &Scene) -> f32 {
+    1.0 + 0.25 * (s.bg.x.clamp(0.0, 1.0) * 2.0).round()
+}
+
+/// Which of them it is now.
+fn girl_frame(s: &Scene, g: &Game, time: f32) -> usize {
+    let p = &g.p;
+    let two = |fps: f32| (fract(time * fps) * 2.0) as usize;
+    if g.airborne() && g.state != OVER {
+        //  (in the air, at the dragon that flies)
+        return if let Some(f) = swing_frame(g) {
+            46 + f
+        } else if p.hurt > 0.0 {
+            25
+        } else if p.vy > 3.0 {
+            44
+        } else if p.vy < -3.0 {
+            45
+        } else {
+            40 + (fract(time * 1.6) * 4.0) as usize
+        };
+    }
+    if g.state == OVER {
+        25
+    } else if g.state == VICTORY || g.state == WON {
+        26 + if p.on { two(1.4) } else { 1 }
+    } else if p.grab > 0.0 {
+        if p.grab / GRAB_S > 0.35 { 28 } else { 0 }
+    } else if p.spin > 0.0 {
+        32 + (((1.0 - p.spin / crate::game::SPIN_S) * 8.0) as usize).min(7)
+    } else if let Some(f) = swing_frame(g) {
+        29 + f
+    } else if g.bt() < 0.72 {
+        30
+    } else if p.hurt > 0.0 {
+        25
+    } else if !p.on {
+        if p.vy > 5.0 { 21 } else if p.vy > -3.0 { 22 } else { 23 + two(5.0) }
+    } else if p.vx.abs() > 0.6 {
+        //  (a stride carries her a tile and three quarters, so her feet stay where they are put)
+        (if s.joy.x > 0.2 { 13 } else { 5 }) + (p.step * 3.0).floor().rem_euclid(8.0) as usize
+    } else if s.joy.x > 0.2 {
+        26
+    } else if fract(time * 0.3) < 0.04 {
+        4
+    } else {
+        (fract(time * 0.8) * 4.0) as usize
+    }
+}
+
+/// Where the hand is that holds what she holds, in the view's pixels from her feet (up is up).
+fn her_hand(s: &Scene, g: &Game, time: f32, far: bool) -> (f32, f32) {
+    let h = at::GIRL_HANDS[girl_frame(s, g, time) * 2 + far as usize];
+    (h[0] * g.p.dir * grown(s), h[1] * grown(s))
+}
+
 fn peek(c: &mut Canvas, s: &Scene, g: &Game, k: &K) {
     let K { cs, fx0, fy0, jy, time, cam, .. } = *k;
     let p = &g.p;
-    let bg = s.bg.x;
-    let ph = 1.5 * cs * (1.0 + 0.25 * (bg.clamp(0.0, 1.0) * 2.0).round()); // (she grows in two steps, not smoothly: her pixels stay pixels)
-    let pw = ph * 32.0 / 44.0;
+    let big = grown(s);
+    let ph = 1.5 * cs * big;
     //  (on the view's own pixels)
     let dotv = cs / crate::scene::TILE_PX;
     let px = fx0 + ((p.x - cam) * cs / dotv).round() * dotv;
-    let fy = fy0 + jy + ((10.0 - p.y) * cs / dotv).round() * dotv + ph / 44.0;
-    let (shark, inv, over) = (p.shark > 0.0, p.inv > 0.0, g.state == OVER);
-    let won = g.state == VICTORY || g.state == WON;
-    //  (Akane is never a shark: what she picks up in its place is a katana, see `blade`)
-    let shark = shark && g.who == 0;
-    let face = if won { 1 } else if shark && !over { if p.bite > 0.0 { 4 } else { 3 } } else if inv || over { 2 } else if s.joy.x > 0.2 { 1 } else { 0 };
+    let fy = fy0 + jy + ((10.0 - p.y) * cs / dotv).round() * dotv + dotv;
+    let (inv, over) = (p.inv > 0.0, g.state == OVER);
     //  with a star: a glow in all its colours behind her (it flickers as the star runs out), and sparks
     let sk = s.sk.x.clamp(0.0, 1.0);
-    c.ellipse(px, fy - ph * 0.5, ph * 0.62, k.rain.o(0.34 * sk * if g.start() < 0.25 { 0.5 + 0.5 * sd(time * 1400.0) } else { 1.0 }));
-    c.ellipse(px, fy - ph * 0.5, ph * 0.44, WHITE.o(0.3 * sk));
-    //  Her sheet leaves 10 of its 66 rows empty over her ears (her body is drawn small under a big head), so the picture is drawn that much
-    //  bigger, from her feet: she stands as tall as she did
-    let (mut iw, mut ih) = (pw * 66.0 / 56.0, ph * 66.0 / 56.0);
-    //  (picking up the dragon's bone: she bobs down for it and up again)
-    if p.grab > 0.0 {
-        let t = ((1.0 - p.grab / GRAB_S) / 0.6).min(1.0);
-        let squash = 0.14 * (std::f32::consts::PI * t).sin();
-        ih = ((ih * (1.0 - squash)) / dotv).round() * dotv;
-        iw = ((iw * (1.0 + 0.5 * squash)) / dotv).round() * dotv;
-    }
-    let (col, row) = (g.pose() as f32, (face + if p.dir < 0.0 { 5 } else { 0 }) as f32);
+    c.ellipse(px, fy - ph * 0.7, ph * 0.86, k.rain.o(0.34 * sk * if g.start() < 0.25 { 0.5 + 0.5 * sd(time * 1400.0) } else { 1.0 }));
+    c.ellipse(px, fy - ph * 0.7, ph * 0.62, WHITE.o(0.3 * sk));
     let seen = if inv && g.state == PLAY && fract(time * 8.0) < 0.5 { 0.45 } else { 1.0 };
-    //  (Akane's pictures are all facing right, among the world's: turned round to face left)
-    let akane = g.who == 1;
-    if let Some(f) = swing_frame(g) {
-        //  swinging the bone: one of its three pictures (wider than her others, and facing right: turned round to face left)
-        let r = if akane { at::A_SWING[face * 3 + f] } else { at::P_SWING[face * 3 + f] };
-        let wide = iw * r[2] / 48.0;
-        let (u0, u1) = if p.dir < 0.0 { (r[0] + r[2], r[0]) } else { (r[0], r[0] + r[2]) };
-        c.image(px - wide / 2.0, fy - ih, wide, ih, [u0 / SHEET_W, r[1] / SHEET_H, u1 / SHEET_W, (r[1] + r[3]) / SHEET_H], seen);
-    } else if akane {
-        let r = at::A_BODY[face * 5 + g.pose() as usize];
-        let (u0, u1) = if p.dir < 0.0 { (r[0] + r[2], r[0]) } else { (r[0], r[0] + r[2]) };
-        c.image(px - iw / 2.0, fy - ih, iw, ih, [u0 / SHEET_W, r[1] / SHEET_H, u1 / SHEET_W, (r[1] + r[3]) / SHEET_H], seen);
-    } else {
-        c.image(px - iw / 2.0, fy - ih, iw, ih, [col * 48.0 / SHEET_W, row * 66.0 / SHEET_H, (col + 1.0) * 48.0 / SHEET_W, (row + 1.0) * 66.0 / SHEET_H], seen);
+    //  her picture, whole, in whatever she is doing (assets/heroes.py): put down by her feet, turned round to face left
+    let f = girl_frame(s, g, time);
+    let i = f + GIRL_N * if g.who == 1 { 2 } else if p.shark > 0.0 { 1 } else { 0 };
+    let dot = dotv * big;
+    //  a bite: a shark bursts out of a splash ahead of her, opens wide, snaps shut, chews and dives back (assets/shark.py), one picture after
+    //  another, in pixels as big as hers. `t` runs 0 to 1 through it; its jaws are shut on it by the end of what the bite reaches (game.rs).
+    //  (behind her: her face is not to be hidden by it)
+    let t = g.bt();
+    if t < 0.999 {
+        const ENDS: [f32; 11] = [0.05, 0.11, 0.18, 0.29, 0.38, 0.44, 0.54, 0.64, 0.76, 0.88, 1.0];
+        let n = ENDS.iter().position(|e| t < *e).unwrap_or(10);
+        let shudder = if (0.44..0.6).contains(&t) { if fract(time * 20.0) < 0.5 { 1.0 } else { -1.0 } } else { 0.0 };
+        let (r, a) = (at::BITE[n], at::BITE_AT[n]);
+        let (sx, sy) = (px + p.dir * (24.0 + shudder) * dot, fy - 38.0 * dot);
+        let (x, u0, u1) = if p.dir < 0.0 { (sx - (r[2] - a[0]) * dot, r[0] + r[2], r[0]) } else { (sx - a[0] * dot, r[0], r[0] + r[2]) };
+        c.image(x, sy - a[1] * dot, r[2] * dot, r[3] * dot, [u0 / SHEET_W, r[1] / SHEET_H, u1 / SHEET_W, (r[1] + r[3]) / SHEET_H], 1.0);
     }
+    let (r, foot) = (at::GIRL[i], at::GIRL_FOOT[i]);
+    let (x, u0, u1) = if p.dir < 0.0 { (px - (r[2] - foot[0]) * dot, r[0] + r[2], r[0]) } else { (px - foot[0] * dot, r[0], r[0] + r[2]) };
+    c.image(x, fy - foot[1] * dot, r[2] * dot, r[3] * dot, [u0 / SHEET_W, r[1] / SHEET_H, u1 / SHEET_W, (r[1] + r[3]) / SHEET_H], seen);
     //  (winged boots: a little wing at each heel, beating fast in the air and slowly on the ground; they flicker as the boots run out)
-    if p.wings > 0.0 && !over && (p.wings > 3.0 || fract(time * 5.0) < 0.6) {
+    if p.wings > 0.0 && !over && p.spin <= 0.0 && (p.wings > 3.0 || fract(time * 5.0) < 0.6) {
         let up = fract(time * if p.on { 2.0 } else { 9.0 }) < 0.5;
         let r = at::I_WING[!up as usize];
-        let big = ph / (1.5 * cs);
-        let dot = cs / TILE_PX * big;
         let (w, h) = (r[2] * dot, r[3] * dot);
-        for (heel, high) in [(3.0, 5.0), (-5.0, 7.0)] {
-            let x = px - p.dir * heel * dot;
+        for heel in &at::GIRL_HEELS[f * 2..f * 2 + 2] {
+            let x = px + p.dir * (heel[0] - 3.0) * dot;
             let (x, u0, u1) = if p.dir < 0.0 { (x, r[0] + r[2], r[0]) } else { (x - w, r[0], r[0] + r[2]) };
-            c.image(x, fy - high * dot - h / 2.0, w, h, [u0 / SHEET_W, r[1] / SHEET_H, u1 / SHEET_W, (r[1] + r[3]) / SHEET_H], seen);
+            c.image(x, fy - (heel[1] + 3.0) * dot - h / 2.0, w, h, [u0 / SHEET_W, r[1] / SHEET_H, u1 / SHEET_W, (r[1] + r[3]) / SHEET_H], seen);
         }
     }
-
-    //  a bite: a shark's head comes out ahead of her, opens wide, snaps shut and goes. `t` runs 0 to 1 through it. It is six pictures of the
-    //  sheet, under her own (make_sprites.py's `bite`), shown one after another: pixels as big as hers, and moved by whole ones.
-    let t = g.bt();
-    if t >= 0.999 {
-        return;
-    }
-    let frame = if t < 0.08 { 0 } else if t < 0.16 { 1 } else if t < 0.26 { 2 } else if t < 0.46 { 3 } else if t < 0.54 { 4 } else if t < 0.72 { 5 } else { 0 };
-    let dot = ph / 56.0; // one of her pixels
-    let e = (t / 0.28).clamp(0.0, 1.0) - 0.6 * ((t - 0.72) / 0.28).clamp(0.0, 1.0); // how far out it is
-    let shudder = if t > 0.54 && t < 0.66 { if fract(time * 20.0) < 0.5 { 1.0 } else { -1.0 } } else { 0.0 };
-    //  where its jaws meet (20 across and 36 down its picture)
-    let hx = px + p.dir * ((-12.0 + 30.0 * e).round() + shudder) * dot;
-    let hy = fy - ph * 0.52;
-    let (fu, fv) = ((frame % 2) as f32 * 96.0, 660.0 + (frame / 2) as f32 * 66.0);
-    let (bw, bh) = (96.0 * dot, 66.0 * dot);
-    let (left, u0, u1) = if p.dir < 0.0 { (hx - 76.0 * dot, fu + 96.0, fu) } else { (hx - 20.0 * dot, fu, fu + 96.0) };
-    c.image(left, hy - 36.0 * dot, bw, bh, [u0 / SHEET_W, fv / SHEET_H, u1 / SHEET_W, (fv + 66.0) / SHEET_H], if t > 0.86 && fract(time * 15.0) < 0.5 { 0.0 } else { 1.0 });
 }
 
 /// Her shadow: on the ledge she stands on, else on the ground under her (none over a pit).
@@ -1106,6 +1163,22 @@ fn chunks(c: &mut Canvas, k: &K, (x, y): (f32, f32), (wide, tall): (f32, f32), f
 /// slack, and its head breaks into pieces that fall, turning, and lie in a heap.
 fn dragon(c: &mut Canvas, g: &Game, k: &K) {
     let Some(d) = &g.dragon else { return };
+    if let Some(f) = &g.fly {
+        //  (on the wing: only the ground breaking as it bursts out, and at the end the heap of it as the ground comes back)
+        let (x, gy) = (vx(k, d.x), vy(2.0));
+        if d.phase == 1 && d.t < 2.6 {
+            for i in 0..7 {
+                let a = ((d.t - 0.05 * i as f32) / 0.3).clamp(0.0, 1.0);
+                let heave = if d.t < 1.6 { (sd(k.time * 1900.0 + i as f32 * 80.0) * 1.5).round() } else { 0.0 };
+                put(c, k, x - 190.0 + 54.0 * i as f32, gy - 15.0 + heave, at::D_RUBBLE[i % 2], i % 3 == 0, a, EARTH);
+            }
+            chunks(c, k, (x - 30.0, gy - 6.0), (320.0, 6.0), gy - 4.0, d.t - 0.75, 18, 100.0, 1.5);
+        }
+        if d.phase == 3 && f.up < 1.0 {
+            put(c, k, x - 190.0, gy - 121.0, at::D_PILE[0], false, 1.0, [1.0; 3]);
+        }
+        return;
+    }
     let time = k.time;
     let (bx, gy) = (vx(k, d.x), vy(2.0));
     if bx < -300.0 || bx > VIEW.0 + 300.0 || d.phase == 0 {
@@ -1146,7 +1219,7 @@ fn dragon(c: &mut Canvas, g: &Game, k: &K) {
     };
     let tint = if dying { [1.0 - 0.25 * (d.t / 3.0).min(1.0); 3] } else { [1.0; 3] };
     //  how angry it is: the fire in it shows more (and at the end, all of it)
-    let anger = if dying || d.hp <= 6 { 2 } else if d.hp <= 13 { 1 } else { 0 };
+    let anger = if dying { 2 } else { d.worn() as usize - 1 };
     //  how far open its mouth is: at the end it gapes, shaking, and then goes slack
     let open = if dying { (d.t / 0.3).min(1.0) * (1.0 - ((d.t - 1.05) / 0.4).clamp(0.0, 1.0)) * (0.92 + 0.08 * sd(time * 2100.0)) } else { d.mouth };
     //  (it breathes: its head rises and falls a pixel or two; slack, it sinks on its claw)
@@ -1371,18 +1444,24 @@ const CLAW_TOP: f32 = 96.0;
 const CLAW_X: f32 = 172.0;
 const ELBOW: (f32, f32) = (280.0, 0.0);
 
-/// Its breath: as it draws it the ground glows, in warning; then fire, out of its mouth and all along the ground.
+/// Its breath: as it draws it the ground glows, in warning; then fire, out of its mouth and along the ground, as far as it glowed (its far end it does not reach).
 fn breath(c: &mut Canvas, g: &Game, k: &K) {
     let Some(d) = g.dragon.as_ref().filter(|d| d.phase == 2 && d.act == 5) else { return };
     let (gy, time, dot) = (vy(2.0), k.time, k.cs / TILE_PX);
     let wall = vx(k, d.x - crate::game::WALL + 1.0);
+    let short = vx(k, d.x - 14.0 + crate::game::FIRE_SHORT);
     let t = d.act_t - crate::game::BREATH_IN;
     if t < 0.0 {
         let warn = (d.act_t / crate::game::BREATH_IN).powi(2);
         let on = if fract(d.act_t * (3.0 + 5.0 * warn)) < 0.55 { 1.0 } else { 0.45 };
-        let (x, y) = scr(k, 0.0, gy - 34.0);
+        let (x, y) = scr(k, short, gy - 34.0);
         let stops = [(0.0, hex(FIRE[2]).o(0.0)), (1.0, hex(FIRE[2]).o(0.6 * warn * on))];
-        c.rect(x, y, wall.max(0.0) * dot, 34.0 * dot, 0.0, Paint::Linear([x, y], [x, y + 34.0 * dot], &stops));
+        c.rect(x, y, (wall - short).max(0.0) * dot, 34.0 * dot, 0.0, Paint::Linear([x, y], [x, y + 34.0 * dot], &stops));
+        //  (and where it ends, a line of embers standing up)
+        for i in 0..6 {
+            let ph = fract(time * 1.6 + i as f32 * 0.17);
+            speck(c, k, short + (i % 2) as f32 * 2.0, gy - 44.0 * ph, 2.0, hex(FIRE[4]).o(warn.sqrt() * (1.0 - ph)));
+        }
         return;
     }
     let (from, end) = (wall - t * 26.0 * TILE_PX, crate::game::BREATH_S);
@@ -1391,7 +1470,7 @@ fn breath(c: &mut Canvas, g: &Game, k: &K) {
         return;
     }
     //  along the ground: a wall of flames, two deep, running away from it (they die down together at the end)
-    let left = from.max(-20.0);
+    let left = from.max(short + 8.0);
     let sunk = ((1.0 - die) * 30.0).round();
     for (row, step, back) in [(0, 15.0, 9.0), (1, 17.0, 0.0)] {
         let mut i = 0;
@@ -1479,9 +1558,11 @@ fn lava(c: &mut Canvas, g: &Game, k: &K) {
 fn shots(c: &mut Canvas, g: &Game, k: &K) {
     let gy = vy(2.0);
     let dot = k.cs / TILE_PX;
+    let maw = g.maw();
     for s in &g.shots {
         let (x, y) = (vx(k, s.x), vy(s.y));
         match s.k {
+            6 | 7 => {}
             5 => {
                 //  where it will come down: a ring of light on the ground, closing as it comes
                 let fall = s.y - 2.0;
@@ -1546,10 +1627,14 @@ fn shots(c: &mut Canvas, g: &Game, k: &K) {
                     let (sx, sy) = scr(k, x, gy);
                     c.oval(sx, sy, (0.5 - 0.2 * h) * k.cs, (0.13 - 0.05 * h) * k.cs, BLACK.o(0.3 - 0.15 * h));
                 }
+                if s.k == 9 {
+                    //  (in the air: a pale light round it, that says it is one to hit)
+                    light(c, k, x, y, 1, 0xd8ecff, 0.5 + 0.15 * sd(k.time * 700.0));
+                }
                 let i = ((s.turn.rem_euclid(360.0) / 22.5).round() as usize) % 16;
                 if s.k == 4 {
                     //  hit back: hot and gold, and where it has just been, fainter and fainter
-                    let (tx, ty) = g.dragon.as_ref().map_or((x + 1.0, y), |d| (vx(k, d.x - 2.6), vy(6.28)));
+                    let (tx, ty) = maw.map_or((x + 1.0, y), |(mx, my)| (vx(k, mx), vy(my)));
                     let n = (tx - x).hypot(ty - y).max(1.0);
                     let (ux, uy) = ((tx - x) / n, (ty - y) / n);
                     light(c, k, x, y, 1, 0xffe07a, 0.8);
@@ -1586,12 +1671,13 @@ fn blows(c: &mut Canvas, s: &Scene, g: &Game, k: &K) {
         }
     }
     if s.t_dhit >= 0.0 {
+        let (hx, hy) = (vx(k, g.dhx), vy(g.dhy));
         let age = s.time - s.t_dhit;
         if let Some(p) = once(&at::D_BOOM, age, 0.5) {
             light(c, k, hx, hy, 2, FIRE[3], 0.6 * (1.0 - age / 0.5));
             putc(c, k, hx, hy, p, false, 1.0, [1.0; 3]);
         }
-        chunks(c, k, (hx + 10.0, hy), (50.0, 30.0), gy - 4.0, age, 5, 500.0 + (s.t_dhit * 10.0).floor(), 0.9);
+        chunks(c, k, (hx + 10.0, hy), (50.0, 30.0), if g.fly.is_some() { VIEW.1 + 60.0 } else { gy - 4.0 }, age, 5, 500.0 + (s.t_dhit * 10.0).floor(), 0.9);
     }
     if let (Some(d), true) = (&g.dragon, s.t_slam >= 0.0) {
         if let Some(p) = once(&at::D_DUST, s.time - s.t_slam, 0.5) {
@@ -1626,7 +1712,7 @@ const SWING_HIT_END: f32 = 0.58;
 /// front of her as she swings through (a flat white sweep round her front where it has just been), and carried on up past her shoulder
 /// as she follows through; it goes where her paws are in each picture of her swing. It is drawn twice, once before her (`behind`: what of it
 /// is behind her) and once after.
-fn club(c: &mut Canvas, g: &Game, k: &K, behind: bool) {
+fn club(c: &mut Canvas, s: &Scene, g: &Game, k: &K, behind: bool) {
     let K { cs, fx0, fy0, jy, time, .. } = *k;
     let dot = cs / TILE_PX;
     let pic = |c: &mut Canvas, x: f32, y: f32, a: f32, flip: bool| {
@@ -1657,7 +1743,7 @@ fn club(c: &mut Canvas, g: &Game, k: &K, behind: bool) {
     }
     let p = &g.p;
     if g.who == 1 {
-        return blade(c, g, k, behind);
+        return blade(c, s, g, k, behind);
     }
     if !p.club || g.state == OVER {
         return;
@@ -1665,7 +1751,8 @@ fn club(c: &mut Canvas, g: &Game, k: &K, behind: bool) {
     let flip = p.dir < 0.0;
     let px = vx(k, p.x);
     let fy = vy(p.y);
-    let (hx, hy) = (px + 8.0 * p.dir, fy - 14.0);
+    let far = her_hand(s, g, time, true);
+    let (hx, hy) = (px + far.0, fy - far.1);
     if p.grab > 0.0 {
         if behind {
             return;
@@ -1682,7 +1769,7 @@ fn club(c: &mut Canvas, g: &Game, k: &K, behind: bool) {
     }
     let Some(f) = swing_frame(g) else {
         //  at rest: held up in front of her
-        if !behind {
+        if behind {
             pic(c, hx, hy + jy / dot, 35.0, flip);
         }
         return;
@@ -1696,7 +1783,8 @@ fn club(c: &mut Canvas, g: &Game, k: &K, behind: bool) {
     let (lo, hi) = [(0.0, SWING_WIND), (SWING_WIND, SWING_HIT_END), (SWING_HIT_END, 1.0)][f];
     let e = ((t - lo) / (hi - lo)).clamp(0.0, 1.0);
     let a = at::P_SWING_BONE[f][0] + [-10.0, 22.0, -36.0][f] * (e - 0.5);
-    let (hx, hy) = (px + at::P_SWING_HAND[f][0] * p.dir, fy - at::P_SWING_HAND[f][1]);
+    let near = her_hand(s, g, time, false);
+    let (hx, hy) = (px + near.0, fy - near.1);
     if f == 1 {
         //  the sweep: round her front, low (it is nearer than she is), from behind her to where the bone is now: brighter towards the bone
         let (sx, sy) = scr(k, px, fy - 20.0);
@@ -1716,7 +1804,7 @@ fn club(c: &mut Canvas, g: &Game, k: &K, behind: bool) {
 /// the bone and pointing as each picture of the swing has it, with a red sweep round her front where it has just been: a short one. With
 /// the red katana she picks up in place of the shark, that one is worn across her back; and when she slashes it goes
 /// out ahead of her and cuts with her, its sweep as long as the slash then reaches. Drawn twice, as the bone is (`behind` her, and after).
-fn blade(c: &mut Canvas, g: &Game, k: &K, behind: bool) {
+fn blade(c: &mut Canvas, s: &Scene, g: &Game, k: &K, behind: bool) {
     let K { cs, fx0, fy0, jy, time, .. } = *k;
     let dot = cs / TILE_PX;
     let p = &g.p;
@@ -1747,7 +1835,8 @@ fn blade(c: &mut Canvas, g: &Game, k: &K, behind: bool) {
     let (lo, hi) = [(0.0, SWING_WIND), (SWING_WIND, SWING_HIT_END), (SWING_HIT_END, 1.0)][f];
     let e = ((t - lo) / (hi - lo)).clamp(0.0, 1.0);
     let a = at::P_SWING_BONE[f][0] + [-10.0, 22.0, -36.0][f] * (e - 0.5);
-    let (hx, hy) = (px + at::P_SWING_HAND[f][0] * p.dir, fy - at::P_SWING_HAND[f][1]);
+    let near = her_hand(s, g, time, false);
+    let (hx, hy) = (px + near.0, fy - near.1);
     //  how far the slash reaches, from her middle, in the view's pixels: her own width and a critter's, and the sword's
     let far = (0.3 + 0.4 + if long { SLASH_FAR } else { SLASH_NEAR }) * TILE_PX;
     if f == 1 {

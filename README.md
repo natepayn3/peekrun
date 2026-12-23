@@ -12,7 +12,7 @@ lands on them, and in the pits of the cave, the city and the Barrens a blob of w
 jump over it has to be timed.
 
 Winged boots (a violet bubble) let whoever runs jump once more in the air, for a while. Among the stretches made up as she goes are others drawn by hand for each land (src/pieces.rs).
-Hurt, the Bone Dragon also shakes bones down from the sky with its roar, and breathes fire along the whole of the ground: the ledges are the only safe place then, and afterwards it is spent, its head down, there to be hit.
+Hurt, the Bone Dragon also shakes bones down from the sky with its roar, and breathes fire along the ground wherever it glows, all but the far end of the arena: run back there, and afterwards it is spent, its head down, there to be hit.
 
 A fall into a pit costs a heart (and the size and speed that catnip, or the oni's mask, gave her), and she comes back in a bubble, floating over the nearest ground she can stand on: it can be steered a
 little, and bursts after a moment (or when she jumps), letting her down.
@@ -35,6 +35,12 @@ Beaten, it is pale again for the second round. Each critter she cuts down withou
 last (her streak, written under the count; up to a hundred more). She gathers spirit flames where Peek eats fish (red, the rare one blue),
 and red petals drift on the air in every land.
 
+Her dragon is another fight. It bursts out of the ground on its wings, she is lifted off her feet after it, and the two of them have it out
+in the air, the way of the old shooting games: Up and Down fly her (Left and Right a little forward and back), what it shoots comes at her
+from the right, its fire is to be kept clear of, and its bones, each in a pale light, are to be sent back into its mouth with her sword.
+Hurt, it has balls of fire that burst into rings, a flight right across the view (the lane it will take glows first), and a beam as wide as
+the view, after which it is spent a while: fly in and cut.
+
 Her sword has to be timed. A swing that meets a critter (or one of the dragon's bones) can be followed at once; a swing at nothing leaves
 her open for about half a second (the wait runs down under "slash" at the top left) and ends her streak. And under the blood moon some
 critters carry a ward, a pale ring round them (none at first, about a third by the dragon): the sword rings off those, and they have to be
@@ -51,7 +57,7 @@ menu entry; `./install.sh --remove` takes it away.
 
 ## Keys
 
-Left/Right or A/D run · Space, Up, W or Z jump (hold to jump higher) · X, F or a click bite, as a shark (or swing the dragon's bone;
+Left/Right or A/D run · Space, Up, W or Z jump (hold to jump higher) · Down or S drop through a ledge · X, F or a click bite, as a shark (or swing the dragon's bone;
 Akane: slash) ·
 P or Esc pause · R start over · M sound · Enter start · Q close. A game controller works too.
 
@@ -71,7 +77,7 @@ In the page's address, `?demo=0..9|b|e&land=0..5` makes the game play itself, an
 
 ## Tests (no window, no sound)
 
-    peekrun --shot out.png [--at SECONDS] [--size WxH]    # with PEEK_DEMO=0..9 the game plays itself; b: at the dragon, e: the second time, nearly beaten
+    peekrun --shot out.png [--at SECONDS] [--size WxH]    # with PEEK_DEMO=0..9 the game plays itself; b: at the dragon, e: the second time, nearly beaten; f: at it with hearts to spare
                                                           # PEEK_WHO=1: Akane runs (and nothing is kept)
     peekrun --bench [FRAMES]
 

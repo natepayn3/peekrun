@@ -8,15 +8,48 @@
 #
 # Needs: Rust's wasm32-unknown-unknown target (rustup target add wasm32-unknown-unknown; on Arch, the rust-wasm package), and the
 # wasm-bindgen tool of the same version as the wasm-bindgen in Cargo.lock (cargo install wasm-bindgen-cli --version …).
-# Where neither can be installed for the whole system, both are looked for in ~/.local/share/peekrun-web too (or $PEEKRUN_WEB).
+# Where neither can be installed for the whole system, both are looked for in ~/.local/share/peekrun-web too (or $PEEKRUN_WEB); on Arch the
+# target is fetched there, and fetched again when Rust is updated.
 set -e
 cd "$(dirname "$0")/.."
 own=${PEEKRUN_WEB:-$HOME/.local/share/peekrun-web}
 PATH="$own/bin:$own/node/node_modules/.bin:$PATH"
 
 target=wasm32-unknown-unknown
+
+# On Arch, without being root: the rust-wasm package that goes with the Rust that is installed, fetched, its signature checked, and laid out
+# in $own/sysroot. (Installed for the whole system it needs none of this, and is kept in step by pacman: pacman -S rust-wasm)
+arch_target() {
+    ver=$(pacman -Q rust 2>/dev/null | awk '{ print $2 }')
+    url=$(pacman -Sp rust-wasm 2>/dev/null | grep "/rust-wasm-$ver-" || true)
+    if [ -z "$ver" ] || [ -z "$url" ]; then
+        echo "peek run · no rust-wasm to go with rust $ver: bring the system up to date, or pacman -S rust-wasm" >&2
+        exit 1
+    fi
+    echo "peek run · Rust is now $ver: fetching the wasm target that goes with it"
+    new=$own/sysroot.new
+    rm -rf "$new"
+    mkdir -p "$new"
+    curl -fsSL --retry 2 -o "$new/package" "$url"
+    curl -fsSL --retry 2 -o "$new/package.sig" "$url.sig"
+    if ! pacman-key --verify "$new/package.sig" "$new/package" >/dev/null 2>&1; then
+        echo "peek run · what was fetched is not signed by Arch: $url" >&2
+        rm -rf "$new"
+        exit 1
+    fi
+    bsdtar -xf "$new/package" -C "$new" --strip-components 1 "usr/lib/rustlib/$target"
+    rm -f "$new/package" "$new/package.sig"
+    rustc --version > "$new/made-for"
+    rm -rf "$own/sysroot"
+    mv "$new" "$own/sysroot"
+}
 if ! [ -d "$(rustc --print sysroot)/lib/rustlib/$target" ]; then
-    if [ -d "$own/sysroot/lib/rustlib/$target" ]; then
+    # (that copy is good only for the very build of Rust it was made for: another, even of the same version, will not have it)
+    has=$(cat "$own/sysroot/made-for" 2>/dev/null || true)
+    if [ "$has" != "$(rustc --version)" ] && command -v pacman >/dev/null; then
+        arch_target
+    fi
+    if [ "$(cat "$own/sysroot/made-for" 2>/dev/null)" = "$(rustc --version)" ]; then
         export RUSTFLAGS="--sysroot $own/sysroot $RUSTFLAGS"
     else
         echo "peek run · Rust has no $target target here: rustup target add $target (on Arch: pacman -S rust-wasm)" >&2

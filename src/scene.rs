@@ -4,7 +4,7 @@
 
 use crate::canvas::*;
 use crate::fx::{Emitter, Particles, Shape, Spring};
-use crate::game::{clock_text, Ev, Game, DRAGON_HP, OVER, PLAY, TITLE, VICTORY, WON};
+use crate::game::{clock_text, Ev, Game, OVER, PLAY, TITLE, VICTORY, WON};
 
 /// The window's own colours.
 #[derive(Clone, Copy)]
@@ -78,6 +78,8 @@ pub struct K {
     pub jy: f32,
     pub time: f32,
     pub cam: f32,
+    /// How far what stands far off has sunk (the view's pixels), while they are up in the air.
+    pub sink: f32,
     pub nt: f32,
     pub bi: [f32; 6],
     pub th: Theme,
@@ -117,6 +119,9 @@ pub enum Pad {
     Left,
     Right,
     Jump,
+    /// (In the air: up, and down, in place of left and right.)
+    Up,
+    Down,
     Bite,
     Pause,
     Sound,
@@ -251,6 +256,7 @@ impl Scene {
                 self.t_rise = self.time;
                 self.shk.impulse(200.0);
             }
+            Ev::Rumble => self.shk.impulse(240.0),
             Ev::DragonHit => {
                 self.t_dhit = self.time;
                 self.shk.impulse(320.0);
@@ -338,7 +344,7 @@ impl Scene {
             wc: 22.0 * 1.0,
             pr: 16.0 * u,
             jy: self.shk.x * 0.05,
-            time, cam: (g.cam * TILE_PX).round() / TILE_PX, nt, bi, th, sky_a, sky_b, grass,
+            time, cam: (g.cam * TILE_PX).round() / TILE_PX, sink: 0.0, nt, bi, th, sky_a, sky_b, grass,
             sand: mix(grass, hex(0xf6dc9a), 0.88),
             dust: mix(grass, hex(0xcbbd9f), 0.9),
             
@@ -450,6 +456,11 @@ impl Scene {
         }
         if (g.p.shark > 0.0 || g.armed()) && near(3, 36.0) {
             return Some(Pad::Bite);
+        }
+        if g.airborne() {
+            //  (in the air the left thumb goes up and down, and the whole right of the page slashes)
+            let mid = (at[0].0 + at[1].0) / 2.0;
+            return if x < w * 0.4 { Some(if x < mid { Pad::Up } else { Pad::Down }) } else if x > w * 0.6 { Some(Pad::Bite) } else { None };
         }
         if x < w * 0.4 {
             return Some(if x < (at[0].0 + at[1].0) / 2.0 { Pad::Left } else { Pad::Right });
@@ -596,10 +607,10 @@ impl Scene {
                 c.text("or press Enter", ccx, ccy + (gy + 0.6) * cs, t(11.0 * u, 400, 0.5, WHITE.o(0.6)));
             }
             //  the keys (not on the victory cards)
-            for r in 0..if won { 0 } else { 4 } {
-                let y = ccy + if state == TITLE { 1.98 + r as f32 * 0.45 } else { 1.2 + r as f32 * 0.5 } * cs;
-                c.text(pk(r, if touch { ["the arrows", "the up arrow", "hold it", "the jaws"] } else { ["← →", "Space", "hold it", "X or click"] }), ccx - 0.5 * cs, y, t(12.5 * u, 800, 1.0, k.wtx));
-                c.text(pk(r, ["run", "jump: over a critter, or onto it", "to jump higher", if g.who == 1 { "slash with her sword" } else { "bite as a shark, or swing a bone" }]), ccx - 0.2 * cs, y, t(12.5 * u, 500, 0.0, k.wtx.o(0.82)));
+            for r in 0..if won { 0 } else if touch { 4 } else { 5 } {
+                let y = ccy + if state == TITLE { 1.98 + r as f32 * if touch { 0.45 } else { 0.4 } } else { 1.2 + r as f32 * if touch { 0.5 } else { 0.42 } } * cs;
+                c.text(pk(r, if touch { ["the arrows", "the up arrow", "hold it", "the jaws", ""] } else { ["← →", "Space", "hold it", "X or click", "Down"] }), ccx - 0.5 * cs, y, t(12.5 * u, 800, 1.0, k.wtx));
+                c.text(pk(r, ["run", "jump: over a critter, or onto it", "to jump higher", if g.who == 1 { "slash with her sword" } else { "bite as a shark, or swing a bone" }, "drop through a ledge"]), ccx - 0.2 * cs, y, t(12.5 * u, 500, 0.0, k.wtx.o(0.82)));
             }
             c.pop();
             c.pop_alpha();
@@ -628,20 +639,31 @@ impl Scene {
             let (at, d) = self.pads(w, h, &k);
             let (sw, sh) = (crate::atlas::SHEET_W, crate::atlas::SHEET_H);
             // a piece of the sheet, `pw` by `ph` of its pixels, its middle at (cx, cy)
-            let mut piece = |cx: f32, cy: f32, sx: f32, sy: f32, pw: f32, ph: f32| {
+            let piece = |c: &mut Canvas, cx: f32, cy: f32, sx: f32, sy: f32, pw: f32, ph: f32| {
                 let (x, y) = (((cx - pw * d / 2.0) / dot).round() * dot, ((cy - ph * d / 2.0) / dot).round() * dot);
                 c.image(x, y, pw * d, ph * d, [sx / sw, sy / sh, (sx + pw) / sw, (sy + ph) / sh], 1.0);
             };
             if g.state == PLAY {
                 // left, right, jump, and bite when she has something to bite or swing with: each lit while it is held
+                if g.airborne() {
+                    //  (up; down, the same picture turned over; and the slash where jump was)
+                    let on = |i: usize| if self.held[i] { 2442.0 } else { 2382.0 };
+                    piece(c, at[0].0, at[0].1, 120.0, on(0), 60.0, 60.0);
+                    let (x, y) = (((at[1].0 - 30.0 * d) / dot).round() * dot, ((at[1].1 - 30.0 * d) / dot).round() * dot);
+                    c.image(x, y, 60.0 * d, 60.0 * d, [120.0 / sw, (on(1) + 59.5) / sh, 180.0 / sw, (on(1) + 0.5) / sh], 1.0);
+                }
                 for i in 0..4 {
+                    if g.airborne() && i < 3 {
+                        continue;
+                    }
                     if i < 3 || g.p.shark > 0.0 || g.armed() {
-                        piece(at[i].0, at[i].1, i as f32 * 60.0, if self.held[i] { 2442.0 } else { 2382.0 }, 60.0, 60.0);
+                        let at = if g.airborne() { at[2] } else { at[i] };
+                        piece(c, at.0, at.1, i as f32 * 60.0, if self.held[i] { 2442.0 } else { 2382.0 }, 60.0, 60.0);
                     }
                 }
-                piece(at[4].0, at[4].1, 0.0, 2502.0, 28.0, 28.0);
+                piece(c, at[4].0, at[4].1, 0.0, 2502.0, 28.0, 28.0);
             }
-            piece(at[5].0, at[5].1, if g.muted { 56.0 } else { 28.0 }, 2502.0, 28.0, 28.0);
+            piece(c, at[5].0, at[5].1, if g.muted { 56.0 } else { 28.0 }, 2502.0, 28.0, 28.0);
             return;
         }
         let keys: &[(&str, &str)] = if bare { &[("P", "pause"), ("R", "start over"), ("M", "sound")] } else { &[("P", "pause"), ("R", "start over"), ("M", "sound"), ("Q", "close")] };
@@ -716,8 +738,9 @@ impl Scene {
         //  of its fall, and the trail of a bone on its way back
         let (bone, bone_d, dust) = (hex(0xe2d4b6), hex(0xa8987e), hex(0xb8a682));
         let ha = (wx(g.hx), wy(g.hy));
+        let hd = (wx(g.dhx), wy(g.dhy));
         self.em[14].draw(c, &Particles { at: ha, area: (0.3 * cs, 0.3 * cs), count: 50, life: (0.2, 0.5), speed: (160.0, 420.0), drag: 2.0, size: (5.0 * u, 1.0), colors: (WHITE, k.goldc), shape: Shape::Spark, glow: true, ..Default::default() }, time, false, Some(self.t_crack));
-        self.em[15].draw(c, &Particles { at: ha, area: (0.8 * cs, 0.6 * cs), count: 60, life: (0.4, 1.0), speed: (150.0, 520.0), gravity: (0.0, 400.0), drag: 1.2, size: (4.0 * u, 1.0), colors: (hex(0xffd27a), hex(0xff5a2a)), shape: Shape::Spark, glow: true, ..Default::default() }, time, false, Some(self.t_dhit));
+        self.em[15].draw(c, &Particles { at: hd, area: (0.8 * cs, 0.6 * cs), count: 60, life: (0.4, 1.0), speed: (150.0, 520.0), gravity: (0.0, 400.0), drag: 1.2, size: (4.0 * u, 1.0), colors: (hex(0xffd27a), hex(0xff5a2a)), shape: Shape::Spark, glow: true, ..Default::default() }, time, false, Some(self.t_dhit));
         if let Some(d) = &g.dragon {
             let foot = wy(2.0);
             self.em[17].draw(c, &Particles { at: (wx(d.x - 2.4), foot), area: (1.6 * cs, 0.2 * cs), count: 90, life: (0.5, 1.1), speed: (80.0, 300.0), direction: -100.0, spread: 120.0, gravity: (0.0, 300.0), drag: 1.5, size: (8.0 * u, 3.0 * u), colors: (dust, bone_d), ..Default::default() }, time, false, Some(self.t_slam));
@@ -788,6 +811,12 @@ impl Scene {
             if g.spent() > 0.0 {
                 c.rect(fx0 + 0.95 * cs, y + 0.2 * cs, 1.6 * cs * g.spent(), 3.0 * u, 1.5 * u, hex(0xff6a76));
             }
+            //  (and in the air how she flies, as the fight begins)
+            if let Some(d) = g.dragon.as_ref().filter(|d| g.airborne() && (d.phase == 1 || (d.phase == 2 && d.t < 9.0))) {
+                let o = if d.phase == 1 { 1.0 } else { (9.0 - d.t).min(1.0) };
+                c.text(if touch { "the arrows  up and down" } else { "Up and Down  fly" }, fx0 + 0.95 * cs, y + 0.5 * cs, TextOpts { outline: Some((2.5 * u, dark.o(o))), ..t(12.0 * u, 800, 0.0, k.goldc.o(o)) });
+                c.text("hit the bones back", fx0 + 0.95 * cs, y + 0.92 * cs, TextOpts { outline: Some((2.5 * u, dark.o(o))), ..t(12.0 * u, 800, 0.0, k.goldc.o(o)) });
+            }
         } else if shark {
             pic(c, fx0 + 0.62 * cs, fy0 + (1.31 + 0.46 * hbk) * cs, [140.0, 2180.0, 16.0, 16.0]);
             bar(c, hbk, g.sharkt(), hex(0x6fb7e8));
@@ -807,7 +836,7 @@ impl Scene {
         match g.dragon.as_ref().filter(|d| (1..=3).contains(&d.phase)) {
             Some(d) => {
                 let rise = if d.phase == 1 { (d.t / 2.2).min(1.0) } else { 1.0 };
-                let have = d.hp.max(0) as f32 / DRAGON_HP as f32;
+                let have = d.hp.max(0) as f32 / d.max as f32;
                 //  (hit: the whole bar flashes white, twice, quickly)
                 let since = time - self.t_dhit;
                 let flash = if since < 0.3 { if since < 0.08 || (0.15..0.23).contains(&since) { 1.0 } else { 0.0 } } else { 0.0 };
