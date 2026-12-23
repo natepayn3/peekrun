@@ -33,10 +33,25 @@ pub fn draw(c: &mut Canvas, s: &mut Scene, g: &Game, k: &K) {
         critter(c, g, k, i, e);
     }
     drops(c, g, k);
+    her_shadow(c, g, k);
+    //  (a second jump, off nothing: she goes right round, head over heels, an eighth of a turn at a time)
+    let spin = g.p.spin > 0.0;
+    if spin {
+        let eighths = ((1.0 - g.p.spin / crate::game::SPIN_S) * 8.0).floor();
+        let (x, y) = (((g.p.x - k.cam) * TILE_PX).round(), vy(g.p.y) - 24.0 * if g.p.big > 0.0 { 1.5 } else { 1.0 });
+        let (x, y) = scr(k, x, y);
+        c.push_turn(x, y, eighths * 45.0 * g.p.dir);
+    }
     club(c, g, k, true);
     peek(c, s, g, k);
-    bubble(c, g, k);
+    if !spin {
+        bubble(c, g, k);
+    }
     club(c, g, k, false);
+    if spin {
+        c.pop();
+    }
+    breath(c, g, k);
     shots(c, g, k);
     blows(c, s, g, k);
     bursts(c, s, g, k);
@@ -746,6 +761,11 @@ fn pickups(c: &mut Canvas, g: &Game, k: &K) {
             sprite(c, k, x, y, at::A_MASK[step as usize], false);
             continue;
         }
+        if it.k == 4 {
+            //  (winged boots, for either of them: the wing at their heel flaps)
+            sprite(c, k, x, y, at::I_BOOTS[((time * 5.0 + id * 0.37).floor() % 2.0) as usize], false);
+            continue;
+        }
         let row = match it.k { 2 => 1.0, 3 => 2.0, _ => 0.0 };
         sprite(c, k, x, y, [42.0 * step, 1850.0 + row * 42.0, 42.0, 42.0], false);
     }
@@ -906,13 +926,6 @@ fn peek(c: &mut Canvas, s: &Scene, g: &Game, k: &K) {
     let won = g.state == VICTORY || g.state == WON;
     //  (Akane is never a shark: what she picks up in its place is a katana, see `blade`)
     let shark = shark && g.who == 0;
-    //  her shadow: on the ledge she stands on, else on the ground under her (none over a pit)
-    if !over {
-        let under = if p.on { Some(p.y) } else { g.floor(p.x).filter(|f| *f <= p.y + 0.01) };
-        if let Some(floor) = under {
-            shadow(c, k, p.x, floor, p.y - floor, 26.0 * ph / (1.5 * cs));
-        }
-    }
     let face = if won { 1 } else if shark && !over { if p.bite > 0.0 { 4 } else { 3 } } else if inv || over { 2 } else if s.joy.x > 0.2 { 1 } else { 0 };
     //  with a star: a glow in all its colours behind her (it flickers as the star runs out), and sparks
     let sk = s.sk.x.clamp(0.0, 1.0);
@@ -945,6 +958,19 @@ fn peek(c: &mut Canvas, s: &Scene, g: &Game, k: &K) {
     } else {
         c.image(px - iw / 2.0, fy - ih, iw, ih, [col * 48.0 / SHEET_W, row * 66.0 / SHEET_H, (col + 1.0) * 48.0 / SHEET_W, (row + 1.0) * 66.0 / SHEET_H], seen);
     }
+    //  (winged boots: a little wing at each heel, beating fast in the air and slowly on the ground; they flicker as the boots run out)
+    if p.wings > 0.0 && !over && (p.wings > 3.0 || fract(time * 5.0) < 0.6) {
+        let up = fract(time * if p.on { 2.0 } else { 9.0 }) < 0.5;
+        let r = at::I_WING[!up as usize];
+        let big = ph / (1.5 * cs);
+        let dot = cs / TILE_PX * big;
+        let (w, h) = (r[2] * dot, r[3] * dot);
+        for (heel, high) in [(3.0, 5.0), (-5.0, 7.0)] {
+            let x = px - p.dir * heel * dot;
+            let (x, u0, u1) = if p.dir < 0.0 { (x, r[0] + r[2], r[0]) } else { (x - w, r[0], r[0] + r[2]) };
+            c.image(x, fy - high * dot - h / 2.0, w, h, [u0 / SHEET_W, r[1] / SHEET_H, u1 / SHEET_W, (r[1] + r[3]) / SHEET_H], seen);
+        }
+    }
 
     //  a bite: a shark's head comes out ahead of her, opens wide, snaps shut and goes. `t` runs 0 to 1 through it. It is six pictures of the
     //  sheet, under her own (make_sprites.py's `bite`), shown one after another: pixels as big as hers, and moved by whole ones.
@@ -963,6 +989,18 @@ fn peek(c: &mut Canvas, s: &Scene, g: &Game, k: &K) {
     let (bw, bh) = (96.0 * dot, 66.0 * dot);
     let (left, u0, u1) = if p.dir < 0.0 { (hx - 76.0 * dot, fu + 96.0, fu) } else { (hx - 20.0 * dot, fu, fu + 96.0) };
     c.image(left, hy - 36.0 * dot, bw, bh, [u0 / SHEET_W, fv / SHEET_H, u1 / SHEET_W, (fv + 66.0) / SHEET_H], if t > 0.86 && fract(time * 15.0) < 0.5 { 0.0 } else { 1.0 });
+}
+
+/// Her shadow: on the ledge she stands on, else on the ground under her (none over a pit).
+fn her_shadow(c: &mut Canvas, g: &Game, k: &K) {
+    if g.state == OVER {
+        return;
+    }
+    let p = &g.p;
+    let under = if p.on { Some(p.y) } else { g.floor(p.x).filter(|f| *f <= p.y + 0.01) };
+    if let Some(floor) = under {
+        shadow(c, k, p.x, floor, p.y - floor, 26.0 * if p.big > 0.0 { 1.5 } else { 1.0 });
+    }
 }
 
 /// Where a tile is across the view, and up it: its pixels.
@@ -1092,7 +1130,8 @@ fn dragon(c: &mut Canvas, g: &Game, k: &K) {
     //  how far out of the ground it is (a moment of the ground heaving first), and how hard it shakes (rising, and more and more at the end)
     let rise = if rising { ((d.t - 0.35) / 1.85).clamp(0.0, 1.0) } else { 1.0 };
     let rise = 1.0 - (1.0 - rise) * (1.0 - rise);
-    let shake = if rising && d.t < 2.2 { 2.0 } else if dying && !broke { 1.0 + 3.0 * d.t / BREAK_AT } else { 0.0 };
+    let act = if d.phase == 2 { d.act } else { 0 };
+    let shake = if rising && d.t < 2.2 || act == 4 && d.act_t < 1.1 { 2.0 } else if dying && !broke { 1.0 + 3.0 * d.t / BREAK_AT } else { 0.0 };
     let (jx, jy) = if shake > 0.0 { ((sd(time * 2900.0) * shake).round(), if dying { (sd(time * 2300.0 + 40.0) * shake * 0.5).round() } else { 0.0 }) } else { (0.0, 0.0) };
     //  (a bone in the mouth: its head is knocked back, and tips up)
     let knock = if d.phase == 2 { (1.0 - d.hurt / 0.3).clamp(0.0, 1.0).powi(2) } else { 0.0 };
@@ -1112,10 +1151,14 @@ fn dragon(c: &mut Canvas, g: &Game, k: &K) {
     let open = if dying { (d.t / 0.3).min(1.0) * (1.0 - ((d.t - 1.05) / 0.4).clamp(0.0, 1.0)) * (0.92 + 0.08 * sd(time * 2100.0)) } else { d.mouth };
     //  (it breathes: its head rises and falls a pixel or two; slack, it sinks on its claw)
     let breathe = if d.phase == 2 { (sd(time * 110.0) * 2.0).round() } else if dying { (((d.t - 1.05) / 0.4).clamp(0.0, 1.0) * 12.0).round() } else { 0.0 };
+    //  (spent, its breath gone: its chin sinks to the ground, and stays there to be hit; drawing that breath, its head goes up and back)
+    let sink = if act == 6 { (d.act_t / 0.25).min(1.0) * ((crate::game::SPENT_S - d.act_t) / 0.25).clamp(0.0, 1.0) } else { 0.0 };
+    let rear = if act == 5 { (d.act_t / 0.8).min(1.0) * ((crate::game::BREATH_IN - d.act_t) / 0.12).clamp(0.0, 1.0) } else { 0.0 };
+    let breathe = breathe * (1.0 - sink) + (38.0 * sink).round();
     //  the skull's corner in the view, and the hinge of its jaw; how far the whole head is reared (to slam), and the skull and jaw apart
     let (sx0, sy0) = (ox + SKULL.0, oy + SKULL.1 - LIFT + breathe);
     let hinge = (sx0 + HINGE.0, sy0 + HINGE.1);
-    let tilt = 16.0 * d.claw + 3.0 * knock;
+    let tilt = 16.0 * d.claw + 3.0 * knock + 7.0 * rear;
     let (up, down) = (tilt + 20.0 * open, tilt - 3.0 * open);
     //  a point of the skull's (or the jaw's) own space, where it is in the view with the head turned `deg` about the hinge
     let turned = |(px, py): (f32, f32), deg: f32| {
@@ -1235,7 +1278,7 @@ fn dragon(c: &mut Canvas, g: &Game, k: &K) {
     let lit_at = 1.25;
     if (!rising || d.t >= lit_at) && ey < cut {
         let flicker = 0.9 + 0.1 * sd(time * 1700.0) * sd(time * 610.0);
-        let dim = if dying { 1.0 - ((d.t - 1.0) / 0.5).clamp(0.0, 1.0) * 0.75 } else { 1.0 };
+        let dim = if dying { 1.0 - ((d.t - 1.0) / 0.5).clamp(0.0, 1.0) * 0.75 } else { 1.0 - 0.75 * sink };
         let high = (rising || open > 0.3 || d.charge > 0.2 || anger >= 2) && dim > 0.6;
         light(c, k, ex, ey - 4.0, if high { 2 } else { 1 }, FIRE[2], (if high { 0.5 } else { 0.42 }) * flicker * dim);
         if dim > 0.3 || fract(time * 9.0) < 0.5 {
@@ -1280,6 +1323,17 @@ fn dragon(c: &mut Canvas, g: &Game, k: &K) {
             }
         }
     }
+    //  (and the roar that shakes bones down out of the sky)
+    if act == 4 {
+        let (mx, my) = scr(k, mouth.0, mouth.1);
+        for i in 0..3 {
+            let a = (d.act_t - 0.2 - 0.18 * i as f32) / 0.7;
+            if a > 0.0 && a < 1.0 {
+                let r = (24.0 + 250.0 * a) * dot;
+                c.ring(mx, my, r, r * 0.8, (4.0 - 3.0 * a) * dot, hex(0xf8ecd2).o(0.55 * (1.0 - a)));
+            }
+        }
+    }
     //  dying: bursts of fire all over its head, one after another, quicker and quicker
     if dying {
         let n = (d.t / 0.13).floor();
@@ -1316,6 +1370,60 @@ const CLAW_TOP: f32 = 96.0;
 /// (tucked under the back of its head, from the left edge of the skull's picture)
 const CLAW_X: f32 = 172.0;
 const ELBOW: (f32, f32) = (280.0, 0.0);
+
+/// Its breath: as it draws it the ground glows, in warning; then fire, out of its mouth and all along the ground.
+fn breath(c: &mut Canvas, g: &Game, k: &K) {
+    let Some(d) = g.dragon.as_ref().filter(|d| d.phase == 2 && d.act == 5) else { return };
+    let (gy, time, dot) = (vy(2.0), k.time, k.cs / TILE_PX);
+    let wall = vx(k, d.x - crate::game::WALL + 1.0);
+    let t = d.act_t - crate::game::BREATH_IN;
+    if t < 0.0 {
+        let warn = (d.act_t / crate::game::BREATH_IN).powi(2);
+        let on = if fract(d.act_t * (3.0 + 5.0 * warn)) < 0.55 { 1.0 } else { 0.45 };
+        let (x, y) = scr(k, 0.0, gy - 34.0);
+        let stops = [(0.0, hex(FIRE[2]).o(0.0)), (1.0, hex(FIRE[2]).o(0.6 * warn * on))];
+        c.rect(x, y, wall.max(0.0) * dot, 34.0 * dot, 0.0, Paint::Linear([x, y], [x, y + 34.0 * dot], &stops));
+        return;
+    }
+    let (from, end) = (wall - t * 26.0 * TILE_PX, crate::game::BREATH_S);
+    let die = ((end - t) / 0.25).clamp(0.0, 1.0);
+    if die <= 0.0 {
+        return;
+    }
+    //  along the ground: a wall of flames, two deep, running away from it (they die down together at the end)
+    let left = from.max(-20.0);
+    let sunk = ((1.0 - die) * 30.0).round();
+    for (row, step, back) in [(0, 15.0, 9.0), (1, 17.0, 0.0)] {
+        let mut i = 0;
+        let mut x = wall - 8.0 - back;
+        while x > left {
+            let f = (i * 2 + row) as f32;
+            let r = looped(&at::D_FLAME, time + f * 0.173, 12.0 + (i % 3) as f32);
+            //  (some taller than others, and each up and down; the foot of it cut off at the ground)
+            let low = (4.0 + 9.0 * rnd(f + 3.0) + 3.0 * sd(time * 500.0 + f * 77.0)).round() - 9.0 * (1 - row) as f32 + sunk;
+            let cut = low.max(0.0).min(r[3] - 1.0);
+            put(c, k, (x - r[2] / 2.0).round(), (gy + 2.0 - r[3] + low).round(), sub(r, 0.0, 0.0, r[2], r[3] - cut), i % 2 == 0, 1.0, if row == 0 { [0.78, 0.62, 0.62] } else { [1.0; 3] });
+            let ph = fract(time * 1.8 + f * 0.37);
+            speck(c, k, x - 26.0 * ph, gy - 40.0 - 40.0 * ph, 2.0, hex(FIRE[4]).o(1.0 - ph));
+            x -= step;
+            i += 1;
+        }
+    }
+    //  the jet, down out of its mouth to the ground: balls of fire, small at its teeth, breaking open as they come down
+    let (mx, my) = (vx(k, d.x) + SKULL.0 + MOUTH_AT.0, gy + SKULL.1 - LIFT + MOUTH_AT.1 + 8.0);
+    if die > 0.5 {
+        light(c, k, mx - 40.0, (my + gy) / 2.0, 2, FIRE[2], 0.6);
+        for n in 0..13 {
+            let q = fract(n as f32 / 13.0 + time * 2.4);
+            let wob = sd(time * 900.0 + n as f32 * 97.0) * 7.0 * q;
+            let (x, y) = (mx - 104.0 * q + wob, my + (gy - 22.0 - my) * (0.45 * q + 0.55 * q * q));
+            let r = if q < 0.3 { looped(&at::D_ORB_S, time + n as f32 * 0.11, 14.0) } else if q < 0.62 { looped(&at::D_ORB, time + n as f32 * 0.11, 14.0) } else { at::D_BOOM[2 + ((q - 0.62) / 0.38 * 3.0) as usize] };
+            putc(c, k, x.round(), y.round(), r, n % 2 == 0, 1.0, [1.0; 3]);
+        }
+    }
+    let (sx, sy) = scr(k, 0.0, 0.0);
+    c.rect(sx, sy, VIEW.0 * dot, VIEW.1 * dot, 0.0, hex(FIRE[2]).o(0.1 * die));
+}
 
 /// The lava its fireballs leave: a burst of fire and a crown of drops as each comes down, then a pool let into the ground, the lava in it
 /// drifting and bubbling, flames standing on it and sparks going up, its light on the air over it; and at the end it crusts over, black,

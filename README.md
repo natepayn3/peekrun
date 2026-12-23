@@ -11,6 +11,9 @@ in the cave rock falls from above where a mark flashing on the ground says it wi
 lands on them, and in the pits of the cave, the city and the Barrens a blob of what the pit is full of leaps out again and again, so the
 jump over it has to be timed.
 
+Winged boots (a violet bubble) let whoever runs jump once more in the air, for a while. Among the stretches made up as she goes are others drawn by hand for each land (src/pieces.rs).
+Hurt, the Bone Dragon also shakes bones down from the sky with its roar, and breathes fire along the whole of the ground: the ledges are the only safe place then, and afterwards it is spent, its head down, there to be hit.
+
 A fall into a pit costs a heart (and the size and speed that catnip, or the oni's mask, gave her), and she comes back in a bubble, floating over the nearest ground she can stand on: it can be steered a
 little, and bursts after a moment (or when she jumps), letting her down.
 
@@ -20,7 +23,7 @@ bits. Then the run goes round again from the meadow, with half as many critters 
 wins it. A clock over the view says how long the run has taken, and the fastest win is kept.
 
 Once the dragon has been beaten, Akane the oni (silver hair, black horns banded with red, a sword at her hip) can run in Peek's place:
-their pictures are on the title either side of the game's name, and a click, a tap or Left/Right chooses. She has a sword where Peek
+their pictures are on the title under the game's name, and a click, a tap or Left/Right chooses (the painting behind is of whoever is chosen; Peek, until Akane is chosen, and then whoever was chosen last). She has a sword where Peek
 has teeth: X (or a click) slashes at any time, and a critter right in front of her is gone. There are no stars for her; where Peek
 finds catnip she finds an oni's mask (it does the same: she is big for a while), and where Peek would find a shark she finds a red katana, worn across her back for a while, which makes her slash reach far. At the dragon she needs no
 bone: her sword sends its bones back, from close to (or from far, with the katana). Her meadow (and the title, while she is the

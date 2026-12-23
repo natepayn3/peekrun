@@ -1825,6 +1825,60 @@ def mask(lean=0, small=False):
     return edged(im, "#1a1422")
 
 
+def wing(up, small=False):
+    """A little white wing, as on the winged boots: three feathers fanned back from where it is fixed (its right end), raised or lowered.
+    (`small`: for her own ankles, and for the small picture of the boots.)"""
+    w, h = (10, 9) if small else (17, 16)
+    im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    bx, by = w - 2, h - 3 if up else 3
+    way = -1 if up else 1
+    long = (7.0, 6.0, 4.5) if small else (13.0, 11.5, 8.5)
+    for n, far in reversed(list(enumerate(long))):
+        a = math.radians((52, 26, 2)[n] if up else (38, 16, -6)[n])
+        tx, ty = bx - far * math.cos(a), by + way * far * math.sin(a)
+        nx, ny = math.sin(a) * (1.3 if small else 2.4), way * math.cos(a) * (1.3 if small else 2.4)
+        d.polygon([(bx, by), (tx + nx * 0.6, ty + ny * 0.2), (tx, ty), (bx + nx, by + ny)], fill=rgb("#ffffff"))
+        if not small:
+            d.line([(bx - 1, by + ny * 0.7), (tx + nx * 0.7, ty + ny * 0.5)], fill=rgb("#b9c8ee"))
+    return edged(im, "#3a2f5c")
+
+
+def boots(up):
+    """The winged boots: a stout little boot, turned over at the top, a gold buckle on it, and a wing at its heel."""
+    im = Image.new("RGBA", (32, 28), (0, 0, 0, 0))
+    b = Image.new("RGBA", (20, 21), (0, 0, 0, 0))
+    d = ImageDraw.Draw(b)
+    d.rectangle([4, 3, 11, 14], fill=rgb("#c8452f"))                       # its leg
+    d.rounded_rectangle([4, 10, 17, 17], 3, fill=rgb("#c8452f"))           # and its foot, round at the toe
+    d.rectangle([4, 13, 8, 17], fill=rgb("#c8452f"))
+    d.line([(5, 6), (5, 14)], fill=rgb("#8e2a28"))                         # the shade at its heel
+    d.line([(10, 6), (10, 10)], fill=rgb("#f0795a"))                       # and the light down its front, and on its toe
+    d.line([(12, 11), (15, 11)], fill=rgb("#f0795a"))
+    d.rounded_rectangle([3, 1, 12, 5], 1, fill=rgb("#fff0d8"))             # its top, turned over
+    d.line([(4, 5), (11, 5)], fill=rgb("#d8bd98"))
+    d.rectangle([4, 17, 17, 18], fill=rgb("#5a2a2c"))                      # its sole
+    d.line([(6, 11), (11, 11)], fill=rgb("#7a2026"))
+    d.rectangle([8, 10, 10, 12], fill=rgb("#ffd84a"))                      # its buckle
+    d.point([(9, 11)], fill=rgb("#a85a00"))
+    b = edged(b, INK)
+    im.alpha_composite(b, (12, 6))
+    im.alpha_composite(wing(up), (1, 4 if up else 13))
+    return im
+
+
+def boots_small():
+    im = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rectangle([7, 4, 10, 12], fill=rgb("#c8452f"))
+    d.rounded_rectangle([7, 9, 14, 13], 1, fill=rgb("#c8452f"))
+    d.rectangle([6, 3, 11, 5], fill=rgb("#fff0d8"))
+    d.point([(9, 9)], fill=rgb("#ffd84a"))
+    im = edged(im, "#101622")
+    im.alpha_composite(wing(True, True), (0, 2))
+    return im
+
+
 #  What is picked up, each in its bubble: catnip, a star, a shark. (Akane's are made at the end: a mask for the catnip, a katana for the shark.) Two pictures of each (what is in the bubble rocks).
 ITEM = 42
 ITEMS = [("nip", "#63e6a0"), ("star", "#ffd84a"), ("shark", "#6fb7e8")]
@@ -1854,6 +1908,8 @@ def item(kind, tint, step):
         im.alpha_composite(katana(42 + lean * 7, ITEM, 0.62, 19))
     elif kind == "mask":
         im.alpha_composite(mask(lean), (m - 13, m - 14))
+    elif kind == "boots":
+        im.alpha_composite(boots(step == 0), (m - 18, m - 15))
     elif kind == "shark":
         y = m + lean
         d.polygon([(m + 6, y), (m + 14, y - 6), (m + 11, y), (m + 14, y + 5)], fill=rgb("shark_d"))
@@ -2347,6 +2403,10 @@ def main():
     #  an oni's mask in a bubble, in place of the catnip; and small, beside how long it lasts
     pictures["A_MASK"] = [item("mask", "#ff3b4a", i) for i in range(2)]
     pictures["A_MASK_S"] = [mask(small=True)]
+    #  the winged boots in a bubble; small, beside how long they last; and the wings at her own ankles while she has them
+    pictures["I_BOOTS"] = [item("boots", "#b48cff", i) for i in range(2)]
+    pictures["I_BOOTS_S"] = [boots_small()]
+    pictures["I_WING"] = [wing(up, True) for up in (True, False)]
     #  (and as she wears the one she picks up, across her back: bigger, its point down and a little forward)
     pictures["A_BIG"] = [katana(152, 164, 1.25)]
     #  what she gathers in place of fish: four pictures of a red flame, then four of the rare blue one

@@ -36,7 +36,9 @@ pub const WON: u8 = 5;
 const START: f32 = 4.0; // where she stands at first
 /// The dragon's arena: flat ground this long, and where in it the dragon stands (the view stops with the arena's start at its left edge).
 const ARENA: i32 = 26;
-const DRAGON_AT: f32 = 13.0;
+const DRAGON_AT: f32 = 14.0;
+/// The two ledges over the arena (from its start, and how high): what she climbs onto when the ground is on fire.
+const PERCH: [(f32, f32, f32); 2] = [(1.0, 4.4, 2.3), (4.9, 4.4, 2.3)];
 /// Typed on the title or while she plays: a run that starts just before the dragon (none of q, m, r, p: those keys do things of their own).
 const PASSWORD: &str = "bones";
 pub const DRAGON_HP: i32 = 20;
@@ -81,6 +83,14 @@ pub const BUBBLE_S: f32 = 1.4;
 const BUBBLE_UP: f32 = 2.3;
 const BUBBLE_V: f32 = 2.6;
 const JUMP: f32 = 15.5;
+/// The winged boots: how long they last, how hard the second jump is, and how long she goes head over heels in it.
+const WINGS_S: f32 = 18.0;
+const JUMP2: f32 = 14.0;
+pub const SPIN_S: f32 = 0.42;
+/// The dragon's breath: how long it draws it, how long the ground then burns, and how long it is spent afterwards (its head down, there to be hit).
+pub const BREATH_IN: f32 = 1.5;
+pub const BREATH_S: f32 = 1.5;
+pub const SPENT_S: f32 = 2.4;
 const MAXV: f32 = 7.5;
 const BIG_S: f32 = 12.0; // how long catnip, a star and a shark last, in seconds
 const STAR_S: f32 = 9.0;
@@ -124,6 +134,8 @@ pub enum Ev {
     Hurt,
     Land,
     Jumped,
+    /// A second jump, off nothing.
+    Flew,
     Power,
     Healed,
     Chomp,
@@ -300,13 +312,17 @@ pub struct Dragon {
     /// The glow in its throat before and while it spits fire (0 to 1).
     pub charge: f32,
     /// What it is doing: 0 nothing (waiting `cool`), 1 spitting `n` bones, 2 raising its claw to slam the ground (`n` times), 3 breathing
-    /// fireballs (`n` of them); and for how long.
-    act: u8,
-    act_t: f32,
+    /// fireballs (`n` of them), 4 roaring (it shakes bones down from above), 5 breathing fire along the ground, 6 spent; and for how long.
+    pub act: u8,
+    pub act_t: f32,
     n: u8,
     fired: u8,
     cool: f32,
     last: u8,
+    /// (Spent, its head down: this swing of hers has hit it already; and she has been told of it.)
+    struck: bool,
+    since: u8,
+    told: bool,
 }
 #[derive(Clone, Debug)]
 pub struct Item {
@@ -387,6 +403,10 @@ pub struct Peek {
     swing_met: bool,
     swing_rang: bool,
     pub grab: f32,
+    /// Winged boots: how long they last; whether the jump in the air is still to be had; how long she still goes head over heels in it.
+    pub wings: f32,
+    air: bool,
+    pub spin: f32,
 }
 
 /// The keys held, and a game controller.
@@ -456,6 +476,9 @@ pub struct Game {
     gen_x: i32,
     gen_h: i32,
     last_pit: bool,
+    /// The last stretch was one drawn by hand; which of its land's.
+    last_set: bool,
+    set_n: usize,
     uid: u32,
     pub cam: f32,
     pub p: Peek,
@@ -562,7 +585,7 @@ impl Game {
     pub fn new(seed: u64) -> Game {
         let mut g = Game {
             state: TITLE, cols: HashMap::new(), ground: vec![], plats: vec![], fish: vec![], foes: vec![], items: vec![], haz: vec![], drops: vec![], splashes: vec![], next_item: 0.0,
-            clock: 0.0, zone: 750.0, skip: 0, land0: 0, bio: 0, regen: 0.0, gen_x: 0, gen_h: 2, last_pit: true, uid: 0, cam: 0.0, p: Peek::default(),
+            clock: 0.0, zone: 750.0, skip: 0, land0: 0, bio: 0, regen: 0.0, gen_x: 0, gen_h: 2, last_pit: true, last_set: false, set_n: 99, uid: 0, cam: 0.0, p: Peek::default(),
             hearts: 3, max_hearts: 3, fish_n: 0, stomps: 0, far: START, best: 0, streak: 0, streak_t: 0.0, pop: String::new(), pop_t: 9.0, muted: false,
             demo: false, still: false, easy: false, who: 0, unlocked: false, combo: 0, new_who: false, pad_a: false, pad_x: false, pad_start: false, typed: String::new(), cheat: false, warp: false, nite: 0.0, wind: 0.0, gust: 0.0, gust_in: 3.0, newbest: false,
             final_text: String::new(), bid: 0, gx: 0.0, gy: 0.0, cut: 0, sx: 0.0, sy: 0.0, events: vec![], rng: Rng::new(seed),
@@ -668,11 +691,13 @@ impl Game {
         let r = self.rng.f();
         // (nor are there any for Akane: she has her sword)
         if self.lap > 1 || self.who == 1 {
-            return if r < 0.65 { 1 } else { 3 };
+            return if r < 0.42 { 1 } else if r < 0.75 { 4 } else { 3 };
         }
-        if r < 0.5 {
+        if r < 0.36 {
             1
-        } else if r < 0.84 {
+        } else if r < 0.62 {
+            4
+        } else if r < 0.86 {
             2
         } else {
             3
@@ -732,7 +757,10 @@ impl Game {
         self.arena = Some(Arena { x, x2: x + ARENA, club: (self.who == 0).then_some(x as f32 + 4.5), done: false });
         self.add_ground(ARENA, 2);
         self.last_pit = false;
-        self.dragon = Some(Dragon { x: x as f32 + DRAGON_AT, hp: DRAGON_HP, phase: 0, t: 0.0, mouth: 0.0, claw: 0.0, hurt: 9.0, charge: 0.0, act: 0, act_t: 0.0, n: 0, fired: 0, cool: 1.4, last: 0 });
+        for (dx, y, w) in PERCH {
+            self.plat(x as f32 + dx, y, w);
+        }
+        self.dragon = Some(Dragon { x: x as f32 + DRAGON_AT, hp: DRAGON_HP, phase: 0, t: 0.0, mouth: 0.0, claw: 0.0, hurt: 9.0, charge: 0.0, act: 0, act_t: 0.0, n: 0, fired: 0, cool: 1.4, last: 0, struck: false, since: 0, told: false });
     }
     fn hazard(&mut self, k: u8, x: f32, y: f32, w: f32) {
         let id = self.next_id();
@@ -747,6 +775,12 @@ impl Game {
         if self.lapn(self.gen_x as f32) >= 7 && self.fighting().is_none() {
             return self.build_arena();
         }
+        // now and then one drawn by hand
+        if self.gen_x as f32 > START + 22.0 && !self.last_set && self.rng.f() < 0.42 {
+            self.last_set = true;
+            return self.set_piece();
+        }
+        self.last_set = false;
         // the second time round there are half as many critters again
         // (and under Akane's blood moon up to as many again as that, on top of it)
         let more: f32 = if self.lap > 1 { 1.5 } else { 1.0 } * (1.0 + 0.6 * self.moon_at(self.gen_x as f32));
@@ -1014,6 +1048,112 @@ impl Game {
                 self.add_fish(fx + i as f32 * 1.5, hf + 0.75, false);
             }
         }
+    }
+
+    /// One of the stretches drawn by hand (pieces.rs), for the land she is in: not the one before it again.
+    fn set_piece(&mut self) {
+        let land = self.biome(self.gen_x as f32) as usize;
+        let all = crate::pieces::PIECES[land];
+        let mut n = self.rng.i(0, all.len() as i32 - 1) as usize;
+        if n == self.set_n {
+            n = (n + 1) % all.len();
+        }
+        self.set_n = n;
+        self.lay(all[n], land as u8);
+    }
+
+    /// A stretch laid from its picture.
+    fn lay(&mut self, rows: &[&str], land: u8) {
+        let x0 = self.gen_x;
+        let high = rows.len();
+        let wide = rows.iter().map(|r| r.trim_end().len()).max().unwrap_or(0);
+        let at = |c: usize, y: usize| rows[high - 1 - y].as_bytes().get(c).copied().unwrap_or(b' ');
+        // the ground, a run of columns of one height at a time
+        let tops: Vec<i32> = (0..wide).map(|c| (0..high).take_while(|y| at(c, *y) == b'#').count() as i32).collect();
+        let mut c = 0;
+        while c < wide {
+            let n = tops[c..].iter().take_while(|h| **h == tops[c]).count();
+            if tops[c] == 0 {
+                for p in 0..n as i32 {
+                    self.cols.insert(self.gen_x + p, 0);
+                }
+                self.gen_x += n as i32;
+            } else {
+                self.add_ground(n as i32, tops[c]);
+            }
+            c += n;
+        }
+        self.gen_h = 2;
+        self.last_pit = tops.last() == Some(&0);
+        let ground = |c: usize| tops[c] as f32;
+        //  the ledges first (a fish is not laid in one), then the rest
+        for y in 0..high {
+            let mut c = 0;
+            while c < wide {
+                let k = at(c, y);
+                let n = (c..wide).take_while(|i| at(*i, y) == k).count();
+                let (x, w, yf) = ((x0 + c as i32) as f32, n as f32, y as f32);
+                match k {
+                    b'=' => self.plat(x, yf, w),
+                    b'~' => self.crumbler(x, yf, w),
+                    b'>' => self.slider(x, yf, 2.6, x, x + w, 1.0),
+                    b'L' => {
+                        let h = ground(c);
+                        self.hazard(1, x + 0.1, h, w - 0.2);
+                        //  (let into the ground, but over the ice, where it stands on it)
+                        if land != 1 {
+                            if let Some(g) = self.ground.iter_mut().rev().find(|g| (g.x as f32) <= x && (g.x + g.w) as f32 > x) {
+                                g.lx = x + 0.1 - g.x as f32;
+                                g.lw = w - 0.2;
+                                g.deco = false;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                c += n;
+            }
+        }
+        for y in 0..high {
+            for c in 0..wide {
+                let (x, yf) = ((x0 + c as i32) as f32 + 0.5, y as f32);
+                match at(c, y) {
+                    b'o' => self.add_fish(x, yf + 0.55, false),
+                    b'G' => self.add_fish(x, yf + 0.55, true),
+                    b'^' => self.hazard(3, x, ground(c), 0.0),
+                    b'!' => self.hazard(4, x, ground(c), 0.0),
+                    b'w' => self.hazard(2, x, ground(c), 0.0),
+                    b'd' => self.hazard(5, x, ground(c), 0.0),
+                    b'j' => {
+                        let rim = (0..c).rev().map(|i| tops[i]).find(|h| *h > 0).unwrap_or(2);
+                        self.hazard(6, x, rim as f32, 0.0);
+                    }
+                    b'*' if x > self.next_item - 25.0 => {
+                        self.next_item = x + self.rng.i(45, 80) as f32;
+                        let id = self.next_id();
+                        let k = self.pick_item();
+                        self.items.push(Item { id, x, y: yf + 0.6, k });
+                    }
+                    k @ b'1'..=b'6' => {
+                        //  (it keeps to the ground it is on, a little in from its ends)
+                        let h = tops[c].max(1);
+                        let lo = (0..=c).rev().take_while(|i| tops[*i] == tops[c]).last().unwrap_or(c);
+                        let hi = (c..wide).take_while(|i| tops[*i] == tops[c]).last().unwrap_or(c);
+                        let (lo, hi) = ((x0 + lo as i32) as f32 + 0.7, (x0 + hi as i32) as f32 + 0.3);
+                        let (lo, hi) = (lo.max(x - 3.0), hi.min(x + 3.0));
+                        self.foe(k - b'0', x, h as f32, -1.0, lo.min(x), hi.max(x), land);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        //  (what is forgotten behind her is forgotten in the order it stands in)
+        self.plats.sort_by(|a, b| a.x.total_cmp(&b.x));
+        self.fish.sort_by(|a, b| a.x.total_cmp(&b.x));
+        self.haz.sort_by(|a, b| a.x.total_cmp(&b.x));
+        self.foes.sort_by(|a, b| a.hi.total_cmp(&b.hi));
+        // she comes off it onto level ground
+        self.add_ground(4, 2);
     }
 
     fn extend(&mut self) {
@@ -1486,6 +1626,24 @@ impl Game {
             if !on_lava && self.shots.iter().any(|s| s.k == 3 && s.x - px > -0.4 && s.x - px < 2.6) {
                 dir = 0.0;
             }
+            //  (up onto a ledge as it draws its breath, and down to hit it when it is spent)
+            if let Some(d) = self.dragon.as_ref().filter(|d| d.phase == 2) {
+                let (wall, act) = (d.x - WALL, d.act);
+                if act == 5 {
+                    let (px0, y, w) = PERCH[1];
+                    let mid = ax + px0 + w / 2.0;
+                    dir = if px < mid - 0.3 { 1.0 } else if px > mid + 0.3 { -1.0 } else { 0.0 };
+                    if (px - mid).abs() < 0.8 && self.p.on && py < y - 0.5 {
+                        self.p.buf = 0.1;
+                    }
+                } else if act == 6 {
+                    dir = if px < wall - 1.2 { 1.0 } else { 0.0 };
+                    if dir == 0.0 {
+                        self.p.dir = 1.0;
+                        self.swing();
+                    }
+                }
+            }
             return (dir, true);
         }
         if self.demo {
@@ -1535,7 +1693,9 @@ impl Game {
                 self.bite();
                 ahead = false;
             }
-            if ahead && self.p.on {
+            //  (with winged boots, once more at the top of a jump)
+            let again = !self.p.on && self.p.air && self.p.wings > 0.0 && self.p.vy < 1.0;
+            if (ahead && self.p.on) || again {
                 self.p.buf = 0.1;
             }
             return (1.0, true);
@@ -1825,6 +1985,7 @@ impl Game {
             } else if on_it && (p.x - z.x).abs() < 0.55 + hw * 0.5 {
                 let p = &mut self.p;
                 p.vy = 21.0;
+                p.air = true;
                 p.on = false;
                 p.rising = false;
                 p.coy = 0.0;
@@ -1859,7 +2020,12 @@ impl Game {
         // jumping: asked a little early or a little late still counts, and letting go cuts it short
         p.buf = (p.buf - dt).max(0.0);
         p.coy = if p.on { 0.09 } else { (p.coy - dt).max(0.0) };
-        let mut jumped = false;
+        if p.on {
+            p.air = true;
+            p.spin = 0.0;
+        }
+        p.spin = (p.spin - dt).max(0.0);
+        let (mut jumped, mut flew) = (false, false);
         if p.buf > 0.0 && p.coy > 0.0 {
             p.vy = JUMP;
             p.on = false;
@@ -1867,6 +2033,14 @@ impl Game {
             p.buf = 0.0;
             p.rising = true;
             jumped = true;
+        } else if p.buf > 0.0 && !p.on && p.wings > 0.0 && p.air {
+            // winged boots: once more, off nothing, head over heels
+            p.vy = JUMP2;
+            p.buf = 0.0;
+            p.air = false;
+            p.rising = true;
+            p.spin = SPIN_S;
+            flew = true;
         }
         if p.rising && !jump && p.vy > 0.0 {
             p.vy *= 0.45;
@@ -1879,6 +2053,10 @@ impl Game {
         if jumped {
             self.emit(Ev::Jumped);
             self.snd(Snd::Jump);
+        }
+        if flew {
+            self.emit(Ev::Flew);
+            self.snd(Snd::Boing);
         }
 
         // sideways, up to a wall (and the left edge of the view)
@@ -2064,6 +2242,7 @@ impl Game {
                     e.dead = Some(0.0);
                     let high = self.demo || high || self.pad_a;
                     self.p.vy = if high { 14.0 } else { 9.5 };
+                    self.p.air = true;
                     self.p.rising = false;
                     self.stomps += 1;
                     self.sx = ex;
@@ -2122,6 +2301,7 @@ impl Game {
         };
         d.t += dt;
         d.hurt += dt;
+        let mut struck = false;
         match d.phase {
             // under the ground until the view has stopped at the arena with her in it: then it gets up
             0 => {
@@ -2155,6 +2335,28 @@ impl Game {
                     if d.cool <= 0.0 {
                         // (what next: never the same thing twice together, so each comes round often. A slam the likeliest; bones;
                         // fire, its fireballs coming down about the arena, one at her, each leaving a pool of lava a while)
+                        //  (hurt, it has more: from a third gone its roar shakes bones down from above; from two thirds it breathes fire
+                        //  along the ground, and the ledges are the only place to be; and that leaves it spent)
+                        d.since += 1;
+                        let rare = self.rng.f();
+                        if self.pools.is_empty() && self.shots.is_empty() && ((ph == 3 && d.since >= 3) || (ph == 2 && d.since >= 4)) && d.last != 5 {
+                            d.act = 5;
+                            d.act_t = 0.0;
+                            d.since = 0;
+                            self.snd(Snd::Roar);
+                            self.shout("GET OFF THE GROUND!");
+                            self.dragon = Some(d);
+                            return;
+                        }
+                        if ph >= 2 && d.last != 4 && rare < 0.26 {
+                            d.act = 4;
+                            d.act_t = 0.0;
+                            d.fired = 0;
+                            d.n = if ph == 2 { 4 } else { 6 };
+                            self.snd(Snd::Roar);
+                            self.dragon = Some(d);
+                            return;
+                        }
                         let w = [0.45, 0.3, 0.25];
                         //  (and no fire while there is still lava on the ground from the last, or a fireball in the air: there would be
                         //  nowhere for more to come down, and it would only sit there with its mouth open)
@@ -2216,6 +2418,67 @@ impl Game {
                             d.charge = 0.0;
                             d.cool = ([0.6, 0.5, 0.4][(ph - 1) as usize] + 0.2 * self.rng.f()) * quick;
                         }
+                    } else if d.act == 4 {
+                        // it roars, and bones come down out of the sky: one at her, then about her, each with its mark on the ground
+                        d.mouth = (t / 0.3).min(1.0) * ((1.1 - t) / 0.3).clamp(0.0, 1.0);
+                        let gap = if ph == 2 { 0.42 } else { 0.34 };
+                        if d.fired < d.n && t >= 0.6 + d.fired as f32 * gap {
+                            let (lo, hi) = (ax + 0.7, d.x - WALL - 0.4);
+                            let x = if d.fired % 2 == 0 { self.p.x.clamp(lo, hi) } else { lo + (hi - lo) * self.rng.f() };
+                            d.fired += 1;
+                            self.hazard(5, x, 2.0, 0.0);
+                            if let Some(z) = self.haz.last_mut() {
+                                z.t = 0.0;
+                            }
+                        }
+                        if t >= 0.6 + d.n as f32 * gap + 0.7 {
+                            d.act = 0;
+                            d.last = 4;
+                            d.cool = 0.4 * quick;
+                        }
+                    } else if d.act == 5 {
+                        // it draws its breath, long, the ground lit under it; then fire, all along the ground, and only the ledges out of it
+                        d.charge = (t / (BREATH_IN * 0.8)).min(1.0) * ((BREATH_IN + BREATH_S - t) / 0.2).clamp(0.0, 1.0);
+                        d.mouth = (t / 0.6).min(1.0) * ((BREATH_IN + BREATH_S + 0.1 - t) / 0.3).clamp(0.0, 1.0);
+                        if t >= BREATH_IN && t - dt < BREATH_IN {
+                            self.emit(Ev::Slam);
+                            self.snd(Snd::Fire);
+                            self.snd(Snd::Boom);
+                        }
+                        //  (the fire goes out from its mouth: the far end of the arena burns a moment after the near)
+                        let from = d.x - WALL + 1.0 - (t - BREATH_IN) * 26.0;
+                        if t > BREATH_IN && t < BREATH_IN + BREATH_S && self.p.x > from && self.p.y < 3.4 {
+                            let x = self.p.x + 1.0;
+                            self.hit(x);
+                        }
+                        if t >= BREATH_IN + BREATH_S + 0.25 {
+                            d.act = 6;
+                            d.act_t = 0.0;
+                            d.struck = false;
+                            d.charge = 0.0;
+                            if !d.told {
+                                d.told = true;
+                                self.shout("IT'S SPENT!  hit its jaw!");
+                            }
+                        }
+                    } else if d.act == 6 {
+                        // spent: its head hangs, its jaw on the ground, and each swing at it from close by hurts it
+                        d.mouth = 0.25;
+                        d.claw = 0.0;
+                        let near = self.p.x > d.x - WALL - if self.who == 1 { if self.p.shark > 0.0 { 3.6 } else { 2.0 } } else { 2.0 };
+                        let swung = self.p.swing < SWING_HIT && self.armed();
+                        if !swung {
+                            d.struck = false;
+                        } else if near && !d.struck && self.p.dir > 0.0 {
+                            d.struck = true;
+                            self.p.swing_met = true;
+                            struck = true;
+                        }
+                        if t >= SPENT_S {
+                            d.act = 0;
+                            d.last = 5;
+                            d.cool = 0.5 * quick;
+                        }
                     } else {
                         // its claw goes up, and comes down hard: spikes of bone run along the ground at her (a double: up again
                         // and down again, a second wave far enough behind the first to land between them)
@@ -2259,6 +2522,9 @@ impl Game {
             _ => {}
         }
         self.dragon = Some(d);
+        if struck {
+            self.dragon_hit();
+        }
     }
 
     /// A fireball out of its mouth, to come down on the arena: the first at her, the rest where there is no lava yet and not on each other
@@ -2314,6 +2580,7 @@ impl Game {
         let hp = d.hp;
         let (hx, hy) = Self::mouth(d);
         if hp <= 0 {
+            d.charge = 0.0;
             d.phase = 3;
             d.t = 0.0;
             d.act = 0;
@@ -2326,6 +2593,7 @@ impl Game {
             self.bonus += 1000;
             self.shots.retain(|s| s.k == 4);
             self.pools.clear();
+            self.haz.retain(|z| z.k != 5);
             self.p.inv = 6.0;
             self.shout("IT FALLS!");
         } else if hp == 13 || hp == 6 {
@@ -2479,6 +2747,12 @@ impl Game {
                         // (Akane: not catnip but an oni's mask; it does the same)
                         self.shout(if self.who == 1 { "ONI MASK!" } else { "CATNIP!" });
                     }
+                    4 => {
+                        self.p.wings = WINGS_S;
+                        self.p.air = true;
+                        self.snd(Snd::Power);
+                        self.shout("WINGED BOOTS!  jump again in the air");
+                    }
                     2 => {
                         self.p.star = STAR_S;
                         self.snd(Snd::Star);
@@ -2579,6 +2853,7 @@ impl Game {
         p.big = (p.big - dt).max(0.0);
         p.star = (p.star - dt).max(0.0);
         p.shark = (p.shark - dt).max(0.0);
+        p.wings = (p.wings - dt).max(0.0);
         p.bite = (p.bite - dt).max(0.0);
         p.bite_cd = (p.bite_cd - dt).max(0.0);
         p.chomp += dt;
@@ -2703,6 +2978,9 @@ impl Game {
     pub fn start(&self) -> f32 {
         self.p.star / STAR_S
     }
+    pub fn wingt(&self) -> f32 {
+        self.p.wings / WINGS_S
+    }
     pub fn sharkt(&self) -> f32 {
         self.p.shark / SHARK_S
     }
@@ -2776,6 +3054,9 @@ impl Game {
         if v == '2' {
             let (a, b) = (self.next_id(), self.next_id());
             self.items = vec![Item { id: a, x: START + 6.5, y: 3.0, k: 1 }, Item { id: b, x: START + 14.5, y: 3.0, k: 2 }];
+            let id = self.next_id();
+            self.items.push(Item { id, x: START + 3.0, y: 3.0, k: 4 });
+            self.items.sort_by(|a, b| a.x.total_cmp(&b.x));
             self.next_item = START + 60.0;
         }
     }
@@ -2979,6 +3260,129 @@ mod tests {
             }
         }
         assert!(bats > 0 && llamas > 0 && burrs > 0 && falls > 0 && leaps > 0 && crumbles > 0, "{bats} {llamas} {burrs} {falls} {leaps} {crumbles}");
+    }
+
+    /// Where she can stand in what has been laid: each run of ground, each ledge, as (from, to, top).
+    fn stands(g: &Game) -> Vec<(f32, f32, f32)> {
+        let mut out: Vec<(f32, f32, f32)> = g.ground.iter().map(|r| (r.x as f32, (r.x + r.w) as f32, r.h as f32)).collect();
+        //  (one that slides goes from one end of its way to the other)
+        out.extend(g.plats.iter().map(|l| if l.k == 1 { (l.a, l.b, l.y) } else { (l.x, l.x + l.w, l.y) }));
+        out
+    }
+
+    #[test]
+    fn every_stretch_drawn_by_hand_can_be_crossed_with_an_ordinary_jump() {
+        //  (how far she gets, landing `up` higher than she left: with a sixth of it to spare, and never the last bit of her height)
+        let reach = |up: f32| {
+            let top = JUMP * JUMP / (2.0 * GRAV);
+            (up < top - 0.35).then(|| MAXV * (JUMP + (JUMP * JUMP - 2.0 * GRAV * up).max(0.0).sqrt()) / GRAV * 0.84)
+        };
+        let mut bad: Vec<String> = vec![];
+        for (land, all) in crate::pieces::PIECES.iter().enumerate() {
+            for (n, rows) in all.iter().enumerate() {
+                let mut g = bare();
+                let x0 = g.gen_x as f32;
+                g.lay(rows, land as u8);
+                let s = stands(&g);
+                let mut on: Vec<bool> = s.iter().map(|a| a.1 <= x0 + 0.01).collect();
+                loop {
+                    let mut more = false;
+                    for i in 0..s.len() {
+                        if !on[i] {
+                            continue;
+                        }
+                        for j in 0..s.len() {
+                            if on[j] || s[j].1 < s[i].0 {
+                                continue;
+                            }
+                            let gap = (s[j].0 - s[i].1).max(0.0);
+                            //  (nothing taller than she can clear stands between)
+                            let wall = s[..g.ground.len()].iter().filter(|w| w.0 >= s[i].1 - 0.01 && w.1 <= s[j].0 + 0.01).map(|w| w.2).fold(-9.0, f32::max);
+                            //  (off a cushion on this ground, higher: that is what it is there for)
+                            let flung = g.haz.iter().any(|z| z.k == 3 && z.x > s[i].0 && z.x < s[i].1 && z.x > s[j].0 - 3.0 && z.x < s[j].1 + 3.0 && s[j].2 - s[i].2 < 21.0 * 21.0 / (2.0 * GRAV) - 0.3);
+                            if flung || reach(s[j].2 - s[i].2).is_some_and(|r| gap <= r) && reach(wall - s[i].2).is_some() {
+                                on[j] = true;
+                                more = true;
+                            }
+                        }
+                    }
+                    if !more {
+                        break;
+                    }
+                }
+                bad.extend(on.iter().enumerate().filter(|(_, ok)| !**ok).map(|(i, _)| format!("land {land}, stretch {n}: {:?} from {x0}", s[i])));
+                bad.extend(g.foes.iter().filter(|e| e.k != 4 && g.top(fl(e.x)) <= 0.0).map(|e| format!("land {land}, stretch {n}: a critter over a pit at {}", e.x)));
+            }
+        }
+        assert!(bad.is_empty(), "cannot be reached:\n{}", bad.join("\n"));
+    }
+
+    #[test]
+    fn winged_boots_give_one_more_jump_in_the_air_and_no_more() {
+        let up = |wings: f32, presses: usize| {
+            let mut g = bare();
+            g.p.wings = wings;
+            let h = Hands { jump: true, ..Hands::default() };
+            let (mut high, mut n) = (0.0f32, 0);
+            for i in 0..150 {
+                if i % 18 == 1 && n < presses {
+                    g.p.buf = 0.05;
+                    n += 1;
+                }
+                g.frame(1.0 / 60.0, &h);
+                high = high.max(g.p.y);
+            }
+            high
+        };
+        let (one, two, three) = (up(9.0, 1), up(9.0, 2), up(9.0, 3));
+        assert!((up(0.0, 2) - one).abs() < 0.2, "without them there is only the one");
+        assert!(two > one + 1.2, "{one} {two}");
+        assert!((three - two).abs() < 0.2, "and never a third: {two} {three}");
+    }
+
+    #[test]
+    fn the_dragons_breath_burns_the_ground_and_not_the_ledges() {
+        for (up, hearts) in [(false, 2), (true, 3)] {
+            let mut g = Game::new(5);
+            g.warp = true;
+            g.new_game();
+            run_to_dragon(&mut g);
+            let ax = g.arena.as_ref().unwrap().x as f32;
+            {
+                let d = g.dragon.as_mut().unwrap();
+                d.phase = 2;
+                d.hp = 5;
+                d.act = 5;
+                d.act_t = 0.0;
+            }
+            g.hearts = 3;
+            g.p.inv = 0.0;
+            g.p.x = ax + PERCH[1].0 + 1.0;
+            g.p.y = if up { PERCH[1].1 } else { 2.0 };
+            g.p.on = true;
+            g.p.vy = 0.0;
+            run(&mut g, ((BREATH_IN + BREATH_S) * 60.0) as usize);
+            assert_eq!(g.hearts, hearts, "up: {up}");
+            run(&mut g, 30);
+            assert_eq!(g.dragon.as_ref().unwrap().act, 6, "and then it is spent");
+        }
+    }
+    /// She is put where the fight starts.
+    fn run_to_dragon(g: &mut Game) {
+        for _ in 0..200 {
+            if g.fighting().is_some() {
+                break;
+            }
+            g.cam += 5.0;
+            g.extend();
+        }
+        let ax = g.arena.as_ref().expect("an arena").x as f32;
+        g.cam = ax;
+        g.p.x = ax + 4.0;
+        g.p.y = 2.0;
+        g.p.on = true;
+        g.foes.clear();
+        g.haz.clear();
     }
 
     #[test]

@@ -133,6 +133,8 @@ pub struct Scene {
     hpop: Spring,  // the hearts shake
     dim: Spring,   // the view dims under the title, a pause and the end
     ovk: Spring,   // the card over the view
+    cover: Spring, // the title's painting
+    pub whom: Spring, // and whose it is: 0 Peek's, 1 Akane's
     nt: Spring,
     bi: [Spring; 6], // how much the far-off is each land
     pub bg: Spring,  // she grows, and shrinks back
@@ -152,6 +154,7 @@ pub struct Scene {
     pub t_boom: f32,
     /// (she landed hard; she was hurt)
     pub t_land: f32,
+    pub t_flew: f32,
     pub t_hurt: f32,
     /// (the dragon: a bone hit back or broken, the dragon hit, its slam, its fall, its rising, and beating it)
     pub t_crack: f32,
@@ -182,11 +185,11 @@ impl Scene {
         Scene {
             time: 0.0, theme: Theme::default(),
             shk: Spring::new(0.0, 420.0, 13.0), lsq: Spring::new(0.0, 300.0, 16.0), joy: Spring::over(0.0, 0.9), fpop: Spring::new(0.0, 160.0, 14.0),
-            hpop: Spring::new(0.0, 160.0, 12.0), dim: Spring::calm(1.0), ovk: Spring::lively(1.0), nt: Spring::over(0.0, 2.0), bi: [Spring::over(0.0, 2.0); 6],
+            hpop: Spring::new(0.0, 160.0, 12.0), dim: Spring::calm(1.0), ovk: Spring::lively(1.0), cover: Spring::over(1.0, 0.5), whom: Spring::over(0.0, 0.35), nt: Spring::over(0.0, 2.0), bi: [Spring::over(0.0, 2.0); 6],
             bg: Spring::new(0.0, 140.0, 11.0), sk: Spring::quick(0.0), hlp: Spring::new(0.0, 200.0, 10.0), bng: Spring::new(0.0, 260.0, 9.0),
             chp: Spring::over(0.0, 0.26), sb: Spring::over(1.0, 0.52), bm: Spring::over(1.0, 0.7), easyk: Spring::lively(0.0), xh: Spring::quick(0.0),
-            pill: Spring::calm(0.0), t_got: -1.0, t_gold: -1.0, t_power: -1.0, t_boom: -1.0, t_land: -1.0, t_hurt: -1.0, t_crack: -1.0, t_dhit: -1.0, t_slam: -1.0, t_crumble: -1.0, t_rise: -1.0, t_win: -1.0,
-            em: (0..27).map(|i| Emitter::new(i * 7 + 3)).collect(),
+            pill: Spring::calm(0.0), t_got: -1.0, t_gold: -1.0, t_power: -1.0, t_boom: -1.0, t_land: -1.0, t_flew: -1.0, t_hurt: -1.0, t_crack: -1.0, t_dhit: -1.0, t_slam: -1.0, t_crumble: -1.0, t_rise: -1.0, t_win: -1.0,
+            em: (0..28).map(|i| Emitter::new(i * 7 + 3)).collect(),
             hot: None, pressed: None, song: String::new(), song_t: 9.0, bare: false, touch: false, held: [false; 4], fps: None,
         }
     }
@@ -213,6 +216,10 @@ impl Scene {
                 self.lsq.impulse(5.0);
             }
             Ev::Jumped => self.lsq.impulse(-4.0),
+            Ev::Flew => {
+                self.lsq.impulse(-5.0);
+                self.t_flew = self.time;
+            }
             Ev::Stomp => {
                 self.lsq.impulse(-3.0);
                 self.sb.jump(0.0, 1.0);
@@ -278,6 +285,8 @@ impl Scene {
         let playing = g.state == PLAY;
         self.dim.target = b01(!playing);
         self.ovk.target = b01(!playing);
+        self.cover.target = b01(g.state == TITLE);
+        self.whom.target = b01(g.who == 1);
         self.nt.target = g.nite;
         for i in 1..6 {
             self.bi[i].target = b01(g.bio as usize == i);
@@ -287,7 +296,7 @@ impl Scene {
         self.easyk.target = b01(g.easy);
         self.xh.target = b01(self.hot == Some(Zone::Close));
         self.pill.target = b01(self.hot == Some(Zone::Go));
-        for s in [&mut self.shk, &mut self.lsq, &mut self.joy, &mut self.fpop, &mut self.hpop, &mut self.dim, &mut self.ovk, &mut self.nt, &mut self.bg, &mut self.sk, &mut self.hlp, &mut self.bng, &mut self.chp, &mut self.sb, &mut self.bm, &mut self.easyk, &mut self.xh, &mut self.pill] {
+        for s in [&mut self.shk, &mut self.lsq, &mut self.joy, &mut self.fpop, &mut self.hpop, &mut self.dim, &mut self.ovk, &mut self.cover, &mut self.whom, &mut self.nt, &mut self.bg, &mut self.sk, &mut self.hlp, &mut self.bng, &mut self.chp, &mut self.sb, &mut self.bm, &mut self.easyk, &mut self.xh, &mut self.pill] {
             s.step(dt);
         }
         for s in self.bi.iter_mut() {
@@ -297,7 +306,7 @@ impl Scene {
 
     /// Something is still moving: the next frame is wanted soon.
     pub fn lively(&self, g: &Game) -> bool {
-        g.state == PLAY || g.state == TITLE || g.state == VICTORY || g.state == WON || (self.ovk.x - self.ovk.target).abs() > 0.002 || self.shk.x.abs() > 0.05
+        g.state == PLAY || g.state == TITLE || g.state == VICTORY || g.state == WON || (self.ovk.x - self.ovk.target).abs() > 0.002 || (self.cover.x - self.cover.target).abs() > 0.002 || self.shk.x.abs() > 0.05
     }
 
     // ── the shape of the window, and the colours of the world ──
@@ -357,28 +366,38 @@ impl Scene {
         dot * (1.3 / dot).ceil().clamp(1.0, most)
     }
 
-    /// Where on the title card each of the two who can run is: Peek to the left of the game's name, Akane to its right.
+    /// The middle of the card across: the title's is on the right, clear of who is in the painting.
+    fn card_x(k: &K, state: u8) -> f32 {
+        k.fx0 + if state == TITLE { 13.7 * k.cs } else { k.fw / 2.0 }
+    }
+    /// How far down from the card's middle its button is, and the switch of easy mode (in tiles).
+    fn go_y(state: u8, touch: bool) -> f32 {
+        if state == TITLE { 0.78 } else if touch { 0.12 } else { -0.05 }
+    }
+    const EASY_Y: f32 = 4.05;
+
+    /// Where on the title each of the two who can run is: side by side under the game's name.
     fn who_at(ccx: f32, ccy: f32, cs: f32, who: u8) -> (f32, f32) {
-        (ccx + if who == 0 { -3.42 } else { 3.42 } * cs, ccy - 2.3 * cs)
+        (ccx + if who == 0 { -1.1 } else { 1.1 } * cs, ccy - 1.1 * cs)
     }
 
     /// What is under the pointer.
     pub fn zone_at(&self, x: f32, y: f32, w: f32, h: f32, g: &Game) -> Option<Zone> {
         let k = self.k(w, h, g);
         let (cs, u) = (k.cs, k.u);
-        let (ccx, ccy) = (k.fx0 + k.fw / 2.0, k.fy0 + 4.6 * cs);
+        let (ccx, ccy) = (Self::card_x(&k, g.state), k.fy0 + 4.6 * cs);
         let inside = |cx: f32, cy: f32, bw: f32, bh: f32| (x - cx).abs() <= bw / 2.0 && (y - cy).abs() <= bh / 2.0;
         if !self.bare && inside(w - 30.0, k.top / 2.0 + 1.0, 34.0, 34.0) {
             return Some(Zone::Close);
         }
         let gd = Self::go_dot(cs / TILE_PX, cs);
-        if g.state != PLAY && self.touch && inside(ccx, ccy + 0.12 * cs, 104.0 * gd + 24.0, 26.0 * gd + 14.0) {
+        if g.state != PLAY && self.touch && inside(ccx, ccy + Self::go_y(g.state, true) * cs, 104.0 * gd + 24.0, 26.0 * gd + 14.0) {
             return Some(Zone::Go);
         }
-        if g.state != PLAY && inside(ccx, ccy - 0.05 * cs, 136.0 * u, 32.0 * u) {
+        if g.state != PLAY && inside(ccx, ccy + Self::go_y(g.state, false) * cs, 136.0 * u, 32.0 * u) {
             return Some(Zone::Go);
         }
-        if g.state == TITLE && inside(ccx - 100.0 * u - 19.0 * u, ccy - 0.78 * cs, 44.0 * u, 28.0 * u) {
+        if g.state == TITLE && inside(ccx - 105.0 * u, ccy + Self::EASY_Y * cs, 44.0 * u, 28.0 * u) {
             return Some(Zone::Easy);
         }
         if g.state == TITLE && g.unlocked {
@@ -472,8 +491,201 @@ impl Scene {
         // ── the view ──
         c.rect(fx0 - 7.0, fy0 - 7.0 + jy, fw + 14.0, fh + 14.0, pr + 5.0, deep.o(0.3));
         //  All that is in it is pixel graphics: drawn small (a tile 37 pixels and a third, so that Peek's pixels are its own) and shown big.
+        //  (but on the title: there a painting fills the view, smooth, and only the words over it are pixels)
+        let title = g.state == TITLE;
+        if title {
+            c.clip_rect(fx0, fy0 + jy, fw, fh, pr);
+            self.painting(c, &k, 1.0);
+            c.unclip();
+        }
         c.layer_begin(fx0, fy0 + jy, fw, fh * VIEW_PX.1 as f32 / (10.0 * TILE_PX), VIEW_PX.0, VIEW_PX.1);
-        crate::world::draw(c, self, g, &k);
+        if !title {
+            self.in_play(c, g, &k);
+        }
+
+        let dot = cs / TILE_PX; // one pixel of the view
+        let pic = |c: &mut Canvas, x: f32, y: f32, at: [f32; 4]| crate::world::sprite(c, &k, x, y + jy, at, false);
+
+        // ── the card over the view: the title, a pause, the end ──
+        let ovk = self.ovk.x;
+        let (ccx, ccy) = (Self::card_x(&k, g.state), fy0 + 4.6 * cs);
+        let (cw, ch) = (8.6 * cs, 6.6 * cs);
+        let state = g.state;
+        if ovk > 0.02 {
+            c.push_alpha(ovk.clamp(0.0, 1.0));
+            c.push_move(0.0, (18.0 * (1.0 - ovk) / dot).round() * dot);
+            let (bx, by) = (ccx - cw / 2.0, ccy - ch / 2.0);
+            let won = state == VICTORY || state == WON;
+            if state == TITLE {
+                //  (no card: the painting is under it)
+            } else if !won {
+                c.rect(bx, by, cw, ch, pr, mix(tint, BLACK, 0.6).o(0.84));
+                c.rect_stroke(bx, by, cw, ch, pr, 1.2, ink.o(0.16));
+            } else {
+                self.victory(c, g, &k);
+            }
+
+            let dark_out = mix(deep, BLACK, 0.6);
+            if state == TITLE {
+                let wave = |n: usize| 5.0 * u * sd(time * 150.0 - n as f32 * 42.0);
+                let (ty, ts) = (ccy - 3.3 * cs, 62.0 * u);
+                let sh = 14.0 * u;
+                let shc = BLACK;
+                for (grow, o) in [(sh * 0.9, 0.1), (sh * 0.55, 0.14), (sh * 0.25, 0.2)] {
+                    c.text("PEEK RUN", ccx, ty + 4.0 * u, TextOpts { outline: Some((grow, shc.o(o))), letter_dy: Some(&wave), ..t(ts, 800, 0.5, shc.o(0.0)) });
+                }
+                c.text("PEEK RUN", ccx, ty, TextOpts { size: ts, weight: 800, ax: 0.5, paint: Paint::Linear([ccx - 3.0 * cs, 0.0], [ccx + 3.0 * cs, 0.0], &[(0.0, k.fishc), (0.5, k.goldc), (1.0, k.grass)]), outline: Some((2.5 * u, dark_out)), letter_dy: Some(&wave) });
+                if g.unlocked {
+                    //  the dragon has been beaten: who runs is to choose, Peek or Akane, each a picture beside the name (the one chosen lit)
+                    c.text(if touch { "choose who runs" } else { "← → choose who runs" }, ccx, ccy - 2.2 * cs, t(13.5 * u, 600, 0.5, k.wtx.o(0.85)));
+                    for w in 0..2u8 {
+                        let (wx, wy) = Self::who_at(ccx, ccy, cs, w);
+                        let lit = g.who == w;
+                        //  (lit while the pointer is on her, too)
+                        let lit_pic = lit || self.hot == Some(Zone::Who(w));
+                        //  (dark behind her: the painting is not to show through)
+                        c.rectc(wx, wy, CHIP * dot, CHIP * dot, 6.0 * dot, hex(0x0a0c18));
+                        pic(c, wx, wy - jy, crate::atlas::WHO_CHIP[w as usize * 2 + lit_pic as usize]);
+                        c.text(["Peek", "Akane"][w as usize], wx, wy + 0.86 * cs, t(12.5 * u, if lit { 800 } else { 600 }, 0.5, k.wtx.o(if lit { 1.0 } else { 0.6 })));
+                    }
+                } else {
+                    c.text("an endless run, for fish", ccx, ccy - 1.6 * cs, t(13.5 * u, 600, 0.5, k.wtx.o(0.8)));
+                }
+            }
+            if state == 2 || state == OVER {
+                let still = state == OVER;
+                let wave = |n: usize| if still { 0.0 } else { 3.0 * u * sd(time * 120.0 - n as f32 * 50.0) };
+                c.text(if state == 2 { "PAUSED" } else { "GAME OVER" }, ccx, ccy - 2.25 * cs, TextOpts { outline: Some((2.5 * u, mix(deep, BLACK, 0.6))), letter_dy: Some(&wave), ..t(36.0 * u, 800, 0.5, k.wtx) });
+            }
+            let best = format!("best {}", crate::game::commas(g.best));
+            if state == 2 {
+                c.text(&best, ccx, ccy - 1.35 * cs, t(13.5 * u, 600, 0.5, k.wtx.o(0.8)));
+            }
+            if state == OVER {
+                c.text(&g.final_text, ccx, ccy - 1.45 * cs, t(15.0 * u, 700, 0.5, k.wtx));
+                let nb = g.newbest;
+                let wave = |n: usize| if nb { 2.5 * u * sd(time * 260.0 - n as f32 * 60.0) } else { 0.0 };
+                c.text(if nb { "a new best!" } else { &best }, ccx, ccy - 0.95 * cs, TextOpts { letter_dy: Some(&wave), ..t(13.0 * u, 800, 0.5, if nb { th.minthi } else { k.wtx.o(0.7) }) });
+            }
+            //  easy mode, on the title only, a row: a switch, its name, and what it does (only the switch is pressed)
+            if state == TITLE {
+                c.text("Easy mode", ccx - 74.0 * u, ccy + Self::EASY_Y * cs, t(13.5 * u, 600, 0.0, k.wtx));
+                c.text("out of hearts restarts the land", ccx + 4.0 * u, ccy + Self::EASY_Y * cs, t(10.5 * u, 400, 0.0, k.wtx.o(0.7)));
+                let on = self.easyk.x;
+                pic(c, ccx - 105.0 * u, ccy + Self::EASY_Y * cs - jy, [28.0 * if on < 0.33 { 0.0 } else if on < 0.66 { 1.0 } else { 2.0 }, 2196.0, 28.0, 16.0]);
+            }
+            //  the button, and the key that does the same under it
+            //  (for a finger it is drawn as big as a finger needs, whatever size the rest is: its pixels a whole number of the view's)
+            let gy = Self::go_y(state, touch);
+            let lit = if self.hot == Some(Zone::Go) || self.pressed == Some(Zone::Go) { 104.0 } else { 0.0 };
+            if state == TITLE {
+                let d = if touch { Self::go_dot(dot, cs) } else { dot };
+                c.rectc(ccx, ccy + gy * cs, 102.0 * d, 24.0 * d, 12.0 * d, hex(0x0a0c18));
+            }
+            if touch {
+                let gd = Self::go_dot(dot, cs);
+                let (sw, sh) = (crate::atlas::SHEET_W, crate::atlas::SHEET_H);
+                let (x, y) = (((ccx - 52.0 * gd) / dot).round() * dot, ((ccy + gy * cs - 13.0 * gd) / dot).round() * dot);
+                c.image(x, y, 104.0 * gd, 26.0 * gd, [lit / sw, 2212.0 / sh, (lit + 104.0) / sw, 2238.0 / sh], 1.0);
+                c.text(pk(state as usize, ["Play", "", "Go on", "Play again", "Go on", "Play again"]), ccx, ccy + gy * cs, t((13.0 * gd).max(16.0 * u), 600, 0.5, mint));
+            } else {
+                pic(c, ccx, ccy + gy * cs - jy, [lit, 2212.0, 104.0, 26.0]);
+                c.text(pk(state as usize, ["Play", "", "Go on", "Play again", "Go on", "Play again"]), ccx, ccy + gy * cs, t(16.0 * u, 600, 0.5, mint));
+            }
+            if !touch {
+                c.text("or press Enter", ccx, ccy + (gy + 0.6) * cs, t(11.0 * u, 400, 0.5, WHITE.o(0.6)));
+            }
+            //  the keys (not on the victory cards)
+            for r in 0..if won { 0 } else { 4 } {
+                let y = ccy + if state == TITLE { 1.98 + r as f32 * 0.45 } else { 1.2 + r as f32 * 0.5 } * cs;
+                c.text(pk(r, if touch { ["the arrows", "the up arrow", "hold it", "the jaws"] } else { ["← →", "Space", "hold it", "X or click"] }), ccx - 0.5 * cs, y, t(12.5 * u, 800, 1.0, k.wtx));
+                c.text(pk(r, ["run", "jump: over a critter, or onto it", "to jump higher", if g.who == 1 { "slash with her sword" } else { "bite as a shark, or swing a bone" }]), ccx - 0.2 * cs, y, t(12.5 * u, 500, 0.0, k.wtx.o(0.82)));
+            }
+            c.pop();
+            c.pop_alpha();
+        }
+
+
+        c.layer_end();
+        c.clip_rect(fx0, fy0 + jy, fw, fh, pr);
+        c.layer_draw();
+        //  (a run begun: the title's painting fades off it)
+        if !title && self.cover.x > 0.01 {
+            self.painting(c, &k, self.cover.x);
+        }
+        c.unclip();
+        c.rect_stroke(fx0 - 1.0, fy0 - 1.0 + jy, fw + 2.0, fh + 2.0, pr + 1.0, 1.2, ink.o(0.22));
+
+        //  the other keys, as the launcher writes its own: each key in ink, what it does in the faint colour, a dot between them
+        if let Some(f) = &self.fps {
+            // (in the middle, clear of the thumbs, on a dark strip: it is to be read off a phone)
+            c.rect(w / 2.0 - 150.0, h * 0.3 - 12.0, 300.0, 58.0, 6.0, BLACK.o(0.7));
+            for (i, line) in f.lines().enumerate() {
+                c.text(line, w / 2.0, h * 0.3 + i as f32 * 17.0, t(13.0, 700, 0.5, WHITE));
+            }
+        }
+        if touch {
+            let (at, d) = self.pads(w, h, &k);
+            let (sw, sh) = (crate::atlas::SHEET_W, crate::atlas::SHEET_H);
+            // a piece of the sheet, `pw` by `ph` of its pixels, its middle at (cx, cy)
+            let mut piece = |cx: f32, cy: f32, sx: f32, sy: f32, pw: f32, ph: f32| {
+                let (x, y) = (((cx - pw * d / 2.0) / dot).round() * dot, ((cy - ph * d / 2.0) / dot).round() * dot);
+                c.image(x, y, pw * d, ph * d, [sx / sw, sy / sh, (sx + pw) / sw, (sy + ph) / sh], 1.0);
+            };
+            if g.state == PLAY {
+                // left, right, jump, and bite when she has something to bite or swing with: each lit while it is held
+                for i in 0..4 {
+                    if i < 3 || g.p.shark > 0.0 || g.armed() {
+                        piece(at[i].0, at[i].1, i as f32 * 60.0, if self.held[i] { 2442.0 } else { 2382.0 }, 60.0, 60.0);
+                    }
+                }
+                piece(at[4].0, at[4].1, 0.0, 2502.0, 28.0, 28.0);
+            }
+            piece(at[5].0, at[5].1, if g.muted { 56.0 } else { 28.0 }, 2502.0, 28.0, 28.0);
+            return;
+        }
+        let keys: &[(&str, &str)] = if bare { &[("P", "pause"), ("R", "start over"), ("M", "sound")] } else { &[("P", "pause"), ("R", "start over"), ("M", "sound"), ("Q", "close")] };
+        let (gap, inner) = (12.0, 5.0);
+        let dotw = c.text_width("·", 12.0, 400);
+        let mut total = 0.0;
+        let mut widths = Vec::new();
+        for &(a, b) in keys {
+            let (wa, wb) = (c.text_width(a, 11.5, 700), c.text_width(b, 11.5, 400));
+            widths.push((wa, wb));
+            total += wa + inner + wb;
+        }
+        total += (keys.len() - 1) as f32 * (dotw + 2.0 * gap);
+        let mut x = w / 2.0 - total / 2.0;
+        let y = h - bot / 2.0 - 3.0;
+        for (i, &(a, b)) in keys.iter().enumerate() {
+            if i > 0 {
+                c.text("·", x, y, t(12.0, 400, 0.0, faint.o(0.7)));
+                x += dotw + gap;
+            }
+            c.text(a, x, y, t(11.5, 700, 0.0, ink.o(0.75)));
+            x += widths[i].0 + inner;
+            c.text(b, x, y, t(11.5, 400, 0.0, faint.o(0.8)));
+            x += widths[i].1 + gap;
+        }
+    }
+
+    /// The title's painting, of whichever of them is chosen (one fades into the other), over the whole view, and a shade over its right for the words.
+    fn painting(&self, c: &mut Canvas, k: &K, alpha: f32) {
+        let K { cs, fx0, fy0, fw, fh, jy, .. } = *k;
+        let akane = self.whom.x.clamp(0.0, 1.0);
+        if akane < 0.995 {
+            c.art(0, fx0, fy0 + jy, fw, fh, alpha);
+        }
+        c.art(1, fx0, fy0 + jy, fw, fh, alpha * akane);
+        let (sx, night) = (fx0 + 7.6 * cs, hex(0x0a0c18));
+        c.rect(sx, fy0 + jy, fx0 + fw - sx, fh, 0.0, Paint::Linear([sx, 0.0], [fx0 + fw, 0.0], &[(0.0, night.o(0.0)), (0.34, night.o(0.62 * alpha)), (1.0, night.o(0.84 * alpha))]));
+    }
+
+    /// The world, and what is written over it as she runs: all that is not a card.
+    fn in_play(&mut self, c: &mut Canvas, g: &Game, k: &K) {
+        let K { cs, u, fx0, fy0, fw, fh, jy, .. } = *k;
+        let (time, touch) = (self.time, self.touch);
+        crate::world::draw(c, self, g, k);
         //  dimmed under the card
         c.rect(fx0, fy0 + jy, fw, fh, 0.0, BLACK.o(0.42 * self.dim.x.clamp(0.0, 1.0)));
 
@@ -487,6 +699,8 @@ impl Scene {
         let feet = (wx(g.p.x - 0.25 * g.p.dir), wy(g.p.y + 0.06));
         self.em[25].draw(c, &Particles { at: feet, area: (0.2 * cs, 0.05 * cs), count: 16, life: (0.25, 0.5), speed: (20.0, 70.0), direction: if g.p.dir > 0.0 { 200.0 } else { -20.0 }, spread: 30.0, gravity: (0.0, -40.0), drag: 2.0, size: (4.0 * u, 1.5 * u), colors: (dustc, dustc), opacity: (0.55, 0.0), shape: Shape::Square, ..Default::default() }, time, playing && g.p.on && g.p.vx.abs() > 5.0, None);
         self.em[26].draw(c, &Particles { at: (wx(g.p.x), wy(g.p.y + 0.05)), area: (0.5 * cs, 0.05 * cs), count: 18, life: (0.25, 0.55), speed: (60.0, 190.0), direction: -90.0, spread: 170.0, gravity: (0.0, 120.0), drag: 3.0, size: (4.5 * u, 1.5 * u), colors: (dustc, dustc), opacity: (0.6, 0.0), shape: Shape::Square, ..Default::default() }, time, false, Some(self.t_land));
+        //  a second jump, off nothing: a ring of light under her
+        self.em[27].draw(c, &Particles { at: (wx(g.p.x), wy(g.p.y + 0.1)), area: (0.5 * cs, 0.1 * cs), count: 26, life: (0.25, 0.6), speed: (80.0, 260.0), direction: 90.0, spread: 130.0, gravity: (0.0, 60.0), drag: 3.0, size: (5.0 * u, 1.5 * u), colors: (WHITE, hex(0xb48cff)), opacity: (0.95, 0.0), shape: Shape::Spark, glow: true, ..Default::default() }, time, false, Some(self.t_flew));
         //  what flies off a golden fish and a critter landed on, off something picked up, and off Peek while she has a star
         let pa = (wx(g.p.x), wy(g.p.y + 0.8));
         self.em[7].draw(c, &Particles { at: pa, area: (0.9 * cs, 1.4 * cs), count: 60, life: (0.3, 0.7), speed: (20.0, 90.0), gravity: (0.0, -60.0), size: (4.5 * u, 1.0), colors: (WHITE, k.goldc), shape: Shape::Spark, glow: true, ..Default::default() }, time, g.p.star > 0.0 && playing, None);
@@ -519,7 +733,7 @@ impl Scene {
         // ── over the view: the hearts, the fish eaten, how far ──
         let dark = hex(0x101622);
         let dot = cs / TILE_PX; // one pixel of the view
-        let pic = |c: &mut Canvas, x: f32, y: f32, at: [f32; 4]| crate::world::sprite(c, &k, x, y + jy, at, false);
+        let pic = |c: &mut Canvas, x: f32, y: f32, at: [f32; 4]| crate::world::sprite(c, k, x, y + jy, at, false);
         for hh in 0..g.max_hearts.min(6) {
             let hf = hh as f32;
             let frame = if g.hearts > hh { 0.0 } else if g.hearts == hh && g.regen > 0.01 { 2.0 + (g.regen * 4.0).floor().min(3.0) } else { 1.0 };
@@ -536,7 +750,8 @@ impl Scene {
         //  what she has picked up, and how long it lasts: a row each, under the hearts
         let (big, star, shark) = (g.p.big > 0.0, g.p.star > 0.0, g.p.shark > 0.0);
         let hbs = b01(big);
-        let hbk = hbs + b01(star);
+        let hbw = hbs + b01(star);
+        let hbk = hbw + b01(g.p.wings > 0.0);
         let bar = |c: &mut Canvas, row: f32, amount: f32, col: Col| {
             c.rect(fx0 + 0.95 * cs, fy0 + (1.24 + 0.46 * row) * cs, 1.5 * cs, 0.14 * cs, 0.07 * cs, dark.o(0.55));
             c.rect(fx0 + 0.95 * cs, fy0 + (1.24 + 0.46 * row) * cs, 1.5 * cs * amount.clamp(0.0, 1.0), 0.14 * cs, 0.07 * cs, col);
@@ -554,6 +769,10 @@ impl Scene {
         if star {
             pic(c, fx0 + 0.62 * cs, fy0 + (1.31 + 0.46 * hbs) * cs, [124.0, 2180.0, 16.0, 16.0]);
             bar(c, hbs, g.start(), k.goldc);
+        }
+        if g.p.wings > 0.0 {
+            pic(c, fx0 + 0.62 * cs, fy0 + (1.31 + 0.46 * hbw) * cs, crate::atlas::I_BOOTS_S[0]);
+            bar(c, hbw, g.wingt(), hex(0xb48cff));
         }
         if g.who == 1 {
             //  Akane: her sword, always there to slash with; and with the red katana, how long it lasts
@@ -611,7 +830,7 @@ impl Scene {
             }
         }
         //  (in a browser there is no bar over the view for the clock: it is in the view's corner)
-        if bare && state_shows_clock(g.state) {
+        if self.bare && state_shows_clock(g.state) {
             c.text(&clock_text(g.clock), fx0 + fw - 0.45 * cs, fy0 + fh - 0.5 * cs, TextOpts { outline: Some((2.5 * u, dark)), ..t(13.0 * u, 800, 1.0, WHITE) });
         }
 
@@ -635,155 +854,6 @@ impl Scene {
             c.push_alpha(o);
             c.text(&g.pop, fx0 + fw / 2.0, fy0 + 3.2 * cs - 40.0 * u * popt.clamp(0.0, 1.4), TextOpts { outline: Some((3.0 * u, dark)), ..t(30.0 * u * (1.0 + 0.35 * (1.0 - popt * 5.0).clamp(0.0, 1.0)), 800, 0.5, WHITE) });
             c.pop_alpha();
-        }
-
-        // ── the card over the view: the title, a pause, the end ──
-        let ovk = self.ovk.x;
-        let (ccx, ccy) = (fx0 + fw / 2.0, fy0 + 4.6 * cs);
-        let (cw, ch) = (8.6 * cs, 6.6 * cs);
-        let state = g.state;
-        if ovk > 0.02 {
-            c.push_alpha(ovk.clamp(0.0, 1.0));
-            c.push_move(0.0, (18.0 * (1.0 - ovk) / dot).round() * dot);
-            let (bx, by) = (ccx - cw / 2.0, ccy - ch / 2.0);
-            let won = state == VICTORY || state == WON;
-            if !won {
-                c.rect(bx, by, cw, ch, pr, mix(tint, BLACK, 0.6).o(0.84));
-                c.rect_stroke(bx, by, cw, ch, pr, 1.2, ink.o(0.16));
-            } else {
-                self.victory(c, g, &k);
-            }
-
-            let dark_out = mix(deep, BLACK, 0.6);
-            if state == TITLE {
-                let wave = |n: usize| 5.0 * u * sd(time * 150.0 - n as f32 * 42.0);
-                let (ty, ts) = (ccy - 2.25 * cs, 44.0 * u);
-                let sh = 14.0 * u;
-                let shc = BLACK;
-                for (grow, o) in [(sh * 0.9, 0.1), (sh * 0.55, 0.14), (sh * 0.25, 0.2)] {
-                    c.text("PEEK RUN", ccx, ty + 4.0 * u, TextOpts { outline: Some((grow, shc.o(o))), letter_dy: Some(&wave), ..t(ts, 800, 0.5, shc.o(0.0)) });
-                }
-                c.text("PEEK RUN", ccx, ty, TextOpts { size: ts, weight: 800, ax: 0.5, paint: Paint::Linear([ccx - 3.0 * cs, 0.0], [ccx + 3.0 * cs, 0.0], &[(0.0, k.fishc), (0.5, k.goldc), (1.0, k.grass)]), outline: Some((2.5 * u, dark_out)), letter_dy: Some(&wave) });
-                if g.unlocked {
-                    //  the dragon has been beaten: who runs is to choose, Peek or Akane, each a picture beside the name (the one chosen lit)
-                    c.text(if touch { "choose who runs" } else { "← → choose who runs" }, ccx, ccy - 1.35 * cs, t(13.5 * u, 600, 0.5, k.wtx.o(0.8)));
-                    for w in 0..2u8 {
-                        let (wx, wy) = Self::who_at(ccx, ccy, cs, w);
-                        let lit = g.who == w;
-                        //  (lit while the pointer is on her, too)
-                        let lit_pic = lit || self.hot == Some(Zone::Who(w));
-                        pic(c, wx, wy - jy, crate::atlas::WHO_CHIP[w as usize * 2 + lit_pic as usize]);
-                        c.text(["Peek", "Akane"][w as usize], wx, wy + 0.86 * cs, t(12.5 * u, if lit { 800 } else { 600 }, 0.5, k.wtx.o(if lit { 1.0 } else { 0.6 })));
-                    }
-                } else {
-                    c.text("an endless run, for fish", ccx, ccy - 1.35 * cs, t(13.5 * u, 600, 0.5, k.wtx.o(0.8)));
-                }
-            }
-            if state == 2 || state == OVER {
-                let still = state == OVER;
-                let wave = |n: usize| if still { 0.0 } else { 3.0 * u * sd(time * 120.0 - n as f32 * 50.0) };
-                c.text(if state == 2 { "PAUSED" } else { "GAME OVER" }, ccx, ccy - 2.25 * cs, TextOpts { outline: Some((2.5 * u, mix(deep, BLACK, 0.6))), letter_dy: Some(&wave), ..t(36.0 * u, 800, 0.5, k.wtx) });
-            }
-            let best = format!("best {}", crate::game::commas(g.best));
-            if state == 2 {
-                c.text(&best, ccx, ccy - 1.35 * cs, t(13.5 * u, 600, 0.5, k.wtx.o(0.8)));
-            }
-            if state == OVER {
-                c.text(&g.final_text, ccx, ccy - 1.45 * cs, t(15.0 * u, 700, 0.5, k.wtx));
-                let nb = g.newbest;
-                let wave = |n: usize| if nb { 2.5 * u * sd(time * 260.0 - n as f32 * 60.0) } else { 0.0 };
-                c.text(if nb { "a new best!" } else { &best }, ccx, ccy - 0.95 * cs, TextOpts { letter_dy: Some(&wave), ..t(13.0 * u, 800, 0.5, if nb { th.minthi } else { k.wtx.o(0.7) }) });
-            }
-            //  easy mode, on the title only, a row: a switch, its name, and what it does (only the switch is pressed)
-            if state == TITLE {
-                c.text("Easy mode", ccx - 88.0 * u, ccy - 0.78 * cs, t(13.5 * u, 600, 0.0, k.wtx));
-                c.text("out of hearts restarts the land", ccx - 10.0 * u, ccy - 0.78 * cs, t(10.5 * u, 400, 0.0, k.wtx.o(0.7)));
-                let on = self.easyk.x;
-                pic(c, ccx - 119.0 * u, ccy - 0.78 * cs - jy, [28.0 * if on < 0.33 { 0.0 } else if on < 0.66 { 1.0 } else { 2.0 }, 2196.0, 28.0, 16.0]);
-            }
-            //  the button, and the key that does the same under it
-            //  (for a finger it is drawn as big as a finger needs, whatever size the rest is: its pixels a whole number of the view's)
-            let lit = if self.hot == Some(Zone::Go) || self.pressed == Some(Zone::Go) { 104.0 } else { 0.0 };
-            if touch {
-                let gd = Self::go_dot(dot, cs);
-                let (sw, sh) = (crate::atlas::SHEET_W, crate::atlas::SHEET_H);
-                let (x, y) = (((ccx - 52.0 * gd) / dot).round() * dot, ((ccy + 0.12 * cs - 13.0 * gd) / dot).round() * dot);
-                c.image(x, y, 104.0 * gd, 26.0 * gd, [lit / sw, 2212.0 / sh, (lit + 104.0) / sw, 2238.0 / sh], 1.0);
-                c.text(pk(state as usize, ["Play", "", "Go on", "Play again", "Go on", "Play again"]), ccx, ccy + 0.12 * cs, t((13.0 * gd).max(16.0 * u), 600, 0.5, mint));
-            } else {
-                pic(c, ccx, ccy - 0.05 * cs - jy, [lit, 2212.0, 104.0, 26.0]);
-                c.text(pk(state as usize, ["Play", "", "Go on", "Play again", "Go on", "Play again"]), ccx, ccy - 0.05 * cs, t(16.0 * u, 600, 0.5, mint));
-            }
-            if !touch {
-                c.text("or press Enter", ccx, ccy + 0.55 * cs, t(11.0 * u, 400, 0.5, WHITE.o(0.6)));
-            }
-            //  the keys (not on the victory cards)
-            for r in 0..if won { 0 } else { 4 } {
-                let y = ccy + (1.2 + r as f32 * 0.5) * cs;
-                c.text(pk(r, if touch { ["the arrows", "the up arrow", "hold it", "the jaws"] } else { ["← →", "Space", "hold it", "X or click"] }), ccx - 0.5 * cs, y, t(12.5 * u, 800, 1.0, k.wtx));
-                c.text(pk(r, ["run", "jump: over a critter, or onto it", "to jump higher", if g.who == 1 { "slash with her sword" } else { "bite as a shark, or swing a bone" }]), ccx - 0.2 * cs, y, t(12.5 * u, 500, 0.0, k.wtx.o(0.82)));
-            }
-            c.pop();
-            c.pop_alpha();
-        }
-
-
-        c.layer_end();
-        c.clip_rect(fx0, fy0 + jy, fw, fh, pr);
-        c.layer_draw();
-        c.unclip();
-        c.rect_stroke(fx0 - 1.0, fy0 - 1.0 + jy, fw + 2.0, fh + 2.0, pr + 1.0, 1.2, ink.o(0.22));
-
-        //  the other keys, as the launcher writes its own: each key in ink, what it does in the faint colour, a dot between them
-        if let Some(f) = &self.fps {
-            // (in the middle, clear of the thumbs, on a dark strip: it is to be read off a phone)
-            c.rect(w / 2.0 - 150.0, h * 0.3 - 12.0, 300.0, 58.0, 6.0, BLACK.o(0.7));
-            for (i, line) in f.lines().enumerate() {
-                c.text(line, w / 2.0, h * 0.3 + i as f32 * 17.0, t(13.0, 700, 0.5, WHITE));
-            }
-        }
-        if touch {
-            let (at, d) = self.pads(w, h, &k);
-            let (sw, sh) = (crate::atlas::SHEET_W, crate::atlas::SHEET_H);
-            // a piece of the sheet, `pw` by `ph` of its pixels, its middle at (cx, cy)
-            let mut piece = |cx: f32, cy: f32, sx: f32, sy: f32, pw: f32, ph: f32| {
-                let (x, y) = (((cx - pw * d / 2.0) / dot).round() * dot, ((cy - ph * d / 2.0) / dot).round() * dot);
-                c.image(x, y, pw * d, ph * d, [sx / sw, sy / sh, (sx + pw) / sw, (sy + ph) / sh], 1.0);
-            };
-            if playing {
-                // left, right, jump, and bite when she has something to bite or swing with: each lit while it is held
-                for i in 0..4 {
-                    if i < 3 || g.p.shark > 0.0 || g.armed() {
-                        piece(at[i].0, at[i].1, i as f32 * 60.0, if self.held[i] { 2442.0 } else { 2382.0 }, 60.0, 60.0);
-                    }
-                }
-                piece(at[4].0, at[4].1, 0.0, 2502.0, 28.0, 28.0);
-            }
-            piece(at[5].0, at[5].1, if g.muted { 56.0 } else { 28.0 }, 2502.0, 28.0, 28.0);
-            return;
-        }
-        let keys: &[(&str, &str)] = if bare { &[("P", "pause"), ("R", "start over"), ("M", "sound")] } else { &[("P", "pause"), ("R", "start over"), ("M", "sound"), ("Q", "close")] };
-        let (gap, inner) = (12.0, 5.0);
-        let dotw = c.text_width("·", 12.0, 400);
-        let mut total = 0.0;
-        let mut widths = Vec::new();
-        for &(a, b) in keys {
-            let (wa, wb) = (c.text_width(a, 11.5, 700), c.text_width(b, 11.5, 400));
-            widths.push((wa, wb));
-            total += wa + inner + wb;
-        }
-        total += (keys.len() - 1) as f32 * (dotw + 2.0 * gap);
-        let mut x = w / 2.0 - total / 2.0;
-        let y = h - bot / 2.0 - 3.0;
-        for (i, &(a, b)) in keys.iter().enumerate() {
-            if i > 0 {
-                c.text("·", x, y, t(12.0, 400, 0.0, faint.o(0.7)));
-                x += dotw + gap;
-            }
-            c.text(a, x, y, t(11.5, 700, 0.0, ink.o(0.75)));
-            x += widths[i].0 + inner;
-            c.text(b, x, y, t(11.5, 400, 0.0, faint.o(0.8)));
-            x += widths[i].1 + gap;
         }
     }
 }

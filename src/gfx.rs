@@ -4,6 +4,7 @@ use crate::canvas::{Canvas, Kind, Vertex};
 use wgpu::util::DeviceExt;
 
 static SPRITES: &[u8] = include_bytes!("../assets/peek.png");
+static TITLES: [&[u8]; 2] = [include_bytes!("../assets/title_peek.png"), include_bytes!("../assets/title_akane.png")];
 
 const MAIN: &str = "
 struct U { size: vec2<f32>, time: f32, scale: f32, origin: vec2<f32>, pad: vec2<f32> };
@@ -58,6 +59,8 @@ pub struct Gfx {
     ubuf: wgpu::Buffer,
     /// The small picture's: what it is drawn with, and (once there is one) the picture, its stencil and what shows it.
     small_bind: wgpu::BindGroup,
+    /// The title's two pictures, smoothed.
+    art_bind: [wgpu::BindGroup; 2],
     small_ubuf: wgpu::Buffer,
     small_targets: Option<(u32, u32, wgpu::TextureView, wgpu::TextureView, wgpu::BindGroup)>,
     linear: wgpu::Sampler,
@@ -80,20 +83,23 @@ fn stencil_of(view: &wgpu::TextureView) -> wgpu::RenderPassDepthStencilAttachmen
 
 impl Gfx {
     pub fn new(device: wgpu::Device, queue: wgpu::Queue, format: wgpu::TextureFormat, samples: u32) -> Gfx {
-        // her pictures
-        let mut dec = png::Decoder::new(std::io::Cursor::new(SPRITES));
-        dec.set_transformations(png::Transformations::normalize_to_color8() | png::Transformations::ALPHA);
-        let mut reader = dec.read_info().expect("the pictures that come with the game");
-        let mut pixels = vec![0u8; reader.output_buffer_size().expect("the pictures' size")];
-        let info = reader.next_frame(&mut pixels).expect("the pictures that come with the game");
-        let size = wgpu::Extent3d { width: info.width, height: info.height, depth_or_array_layers: 1 };
-        let tex = device.create_texture_with_data(
-            &queue,
-            &wgpu::TextureDescriptor { label: None, size, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::Rgba8Unorm, usage: wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[] },
-            wgpu::util::TextureDataOrder::LayerMajor,
-            &pixels[..(info.width * info.height * 4) as usize],
-        );
-        let view = tex.create_view(&Default::default());
+        // her pictures, and the title's
+        let load = |png: &'static [u8]| {
+            let mut dec = png::Decoder::new(std::io::Cursor::new(png));
+            dec.set_transformations(png::Transformations::normalize_to_color8() | png::Transformations::ALPHA);
+            let mut reader = dec.read_info().expect("the pictures that come with the game");
+            let mut pixels = vec![0u8; reader.output_buffer_size().expect("the pictures' size")];
+            let info = reader.next_frame(&mut pixels).expect("the pictures that come with the game");
+            let size = wgpu::Extent3d { width: info.width, height: info.height, depth_or_array_layers: 1 };
+            let tex = device.create_texture_with_data(
+                &queue,
+                &wgpu::TextureDescriptor { label: None, size, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::Rgba8Unorm, usage: wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[] },
+                wgpu::util::TextureDataOrder::LayerMajor,
+                &pixels[..(info.width * info.height * 4) as usize],
+            );
+            tex.create_view(&Default::default())
+        };
+        let (view, titles) = (load(SPRITES), TITLES.map(load));
         // (pixel art: each of its pixels stays a square)
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Nearest, min_filter: wgpu::FilterMode::Nearest, ..Default::default() });
         let linear = device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
@@ -108,18 +114,18 @@ impl Gfx {
                 wgpu::BindGroupLayoutEntry { binding: 2, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
             ],
         });
-        let group = |ubuf: &wgpu::Buffer| {
+        let group = |ubuf: &wgpu::Buffer, view: &wgpu::TextureView, sampler: &wgpu::Sampler| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: None,
                 layout: &layout,
                 entries: &[
                     wgpu::BindGroupEntry { binding: 0, resource: ubuf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&view) },
-                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&sampler) },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(view) },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(sampler) },
                 ],
             })
         };
-        let (bind, small_bind) = (group(&ubuf), group(&small_ubuf));
+        let (bind, small_bind, art_bind) = (group(&ubuf, &view, &sampler), group(&small_ubuf, &view, &sampler), titles.map(|t| group(&ubuf, &t, &linear)));
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
         let main = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("shapes"), source: wgpu::ShaderSource::Wgsl(MAIN.into()) });
 
@@ -162,7 +168,7 @@ impl Gfx {
         let caps = (1 << 20, 1 << 19);
         let vbuf = buffer(&device, caps.0, wgpu::BufferUsages::VERTEX);
         let ibuf = buffer(&device, caps.1, wgpu::BufferUsages::INDEX);
-        Gfx { device, queue, format, samples, big, small, blit, layout, bind, ubuf, small_bind, small_ubuf, small_targets: None, linear, vbuf, ibuf, caps, targets: None }
+        Gfx { device, queue, format, samples, big, small, blit, layout, bind, ubuf, small_bind, art_bind, small_ubuf, small_targets: None, linear, vbuf, ibuf, caps, targets: None }
     }
 
     /// Draws what the canvas holds onto `target`, `w` by `h` real pixels.
@@ -243,6 +249,10 @@ impl Gfx {
                 match c.kind {
                     Kind::Solid => pass.set_pipeline(&pipes.solid),
                     Kind::Image => pass.set_pipeline(&pipes.image),
+                    Kind::Art(who) => {
+                        pass.set_pipeline(&pipes.image);
+                        pass.set_bind_group(0, &self.art_bind[who as usize], &[]);
+                    }
                     Kind::ClipPush => pass.set_pipeline(&pipes.clip_push),
                     Kind::ClipPop => pass.set_pipeline(&pipes.clip_pop),
                     Kind::Layer => {
@@ -252,7 +262,7 @@ impl Gfx {
                     }
                     Kind::LayerBegin | Kind::LayerEnd => continue,
                 }
-                if last == Some(Kind::Layer) {
+                if matches!(last, Some(Kind::Layer | Kind::Art(_))) && !matches!(c.kind, Kind::Layer | Kind::Art(_)) {
                     pass.set_bind_group(0, bind, &[]);
                 }
                 pass.set_vertex_buffer(0, self.vbuf.slice(..));

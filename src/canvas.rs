@@ -41,6 +41,8 @@ pub struct Vertex {
 pub enum Kind {
     Solid,
     Image,
+    /// One of the title's two pictures (0 Peek's, 1 Akane's): not pixel graphics but paintings, so shown smooth (see `Canvas::art`).
+    Art(u8),
     ClipPush,
     ClipPop,
     /// What follows, up to `LayerEnd`, is drawn small (see `Canvas::layer_begin`); `Layer` is where that small picture is shown.
@@ -495,6 +497,21 @@ impl Canvas {
         }
         self.idx.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
         self.cmd(Kind::Image, start, 6);
+    }
+
+    /// The title's picture of `who`, the whole of it, in this box. (Not into the small picture: it is not pixel graphics.)
+    pub fn art(&mut self, who: u8, x: f32, y: f32, w: f32, h: f32, alpha: f32) {
+        let a = alpha.clamp(0.0, 1.0) * self.al();
+        if a <= 0.003 {
+            return;
+        }
+        let xf = self.cur();
+        let (base, start) = (self.verts.len() as u32, self.idx.len() as u32);
+        for (px, py, u, v) in [(x, y, 0.0, 0.0), (x + w, y, 1.0, 0.0), (x + w, y + h, 1.0, 1.0), (x, y + h, 0.0, 1.0)] {
+            self.verts.push(Vertex { pos: xf.ap([px, py]), uv: [u, v], color: [a; 4] });
+        }
+        self.idx.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+        self.cmd(Kind::Art(who), start, 6);
     }
 
     // ── words ──

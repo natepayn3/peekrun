@@ -24,6 +24,7 @@ mod fx;
 mod game;
 mod gfx;
 mod atlas;
+mod pieces;
 mod pixfont;
 mod scene;
 mod text;
@@ -157,6 +158,8 @@ impl Play {
             play.game.demo(v, said("land").and_then(|l| l.trim().parse().ok()));
             play.audio.muted = true;
         }
+        // (the title opens on whoever was chosen last, her painting there from the first)
+        play.scene.whom.jump(play.game.who as f32, 0.0);
         play.audio.sync(play.land(), true);
         play.events();
         play
