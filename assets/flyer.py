@@ -12,7 +12,7 @@ from PIL import Image, ImageDraw
 
 import dragon_skull as ds
 import make_dragon as md
-from dragon_skull import Art, band, quad, spike, tooth
+from dragon_skull import Art, band, quad, spike
 
 SCALE = 0.58
 M_SKIN = 5

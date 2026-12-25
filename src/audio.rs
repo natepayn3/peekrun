@@ -167,7 +167,8 @@ mod fetched {
 
     thread_local! {
         static GOT: RefCell<[Option<Arc<[u8]>>; 8]> = const { RefCell::new([None, None, None, None, None, None, None, None]) };
-        static ASKED: RefCell<[bool; 8]> = const { RefCell::new([false; 8]) };
+        /// When each may be asked for (ms, as the clock has it): at once, to begin with, and never again once it is on its way.
+        static ASK_AT: RefCell<[f64; 8]> = const { RefCell::new([0.0; 8]) };
     }
 
     async fn fetch(url: String) -> Option<Vec<u8>> {
@@ -180,16 +181,18 @@ mod fetched {
         Some(js_sys::Uint8Array::new(&buf).to_vec())
     }
 
-    /// A land's song, if it has come; if it has not been asked for, it is now.
+    /// A land's song, if it has come; if it has not been asked for, it is now. One that did not come is asked for again a while later.
     pub fn get(land: usize) -> Option<Arc<[u8]>> {
         if let Some(d) = GOT.with(|g| g.borrow()[land].clone()) {
             return Some(d);
         }
-        if !ASKED.with(|a| std::mem::replace(&mut a.borrow_mut()[land], true)) {
+        if js_sys::Date::now() >= ASK_AT.with(|a| a.borrow()[land]) {
+            ASK_AT.with(|a| a.borrow_mut()[land] = f64::INFINITY);
             let url = format!("songs/{}.ogg", super::NAMES[land].replace(' ', "%20"));
             wasm_bindgen_futures::spawn_local(async move {
-                if let Some(d) = fetch(url).await {
-                    GOT.with(|g| g.borrow_mut()[land] = Some(Arc::from(d)));
+                match fetch(url).await {
+                    Some(d) => GOT.with(|g| g.borrow_mut()[land] = Some(Arc::from(d))),
+                    None => ASK_AT.with(|a| a.borrow_mut()[land] = js_sys::Date::now() + 8000.0),
                 }
             });
         }

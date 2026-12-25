@@ -3,7 +3,7 @@ back. Every picture of it is drawn whole, with the pen she is drawn with (inkpen
 import math
 import sys
 from PIL import Image
-from inkpen import Pen, SS
+from inkpen import Pen
 
 W, H, AT = 152, 120, (30, 66)               # (AT: where the middle of the splash is in each picture)
 SIZE = 0.85                                 # (beside her: its eye is put by hand, and stays as big as it is)

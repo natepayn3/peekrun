@@ -15,11 +15,10 @@ import math
 
 from PIL import Image, ImageDraw
 
-from make_world import C, lit, mixc, new, quad, rim, solid, thick
+from make_world import C, lit, new, quad, thick
 
 BONE, BONE_D, BONE_DD, SOCKET = "#e2d4b6", "#a8987e", "#76684f", "#2a1e18"
 LINE = "#3a2a22"          # the dark line round each part
-HOT = "#ff6a2a"           # the fire in it
 
 #  where the corner of each part's picture is, in the dragon's own space (see world.rs)
 OFFSET = {
@@ -52,27 +51,6 @@ def white(im):
             if a:
                 px[x, y] = (255, 246, 232, a)
     return out
-
-
-def taper(d, pts, col, w0, w1):
-    """A thick line that thins from w0 to w1 along it."""
-    n = len(pts) - 1
-    for i in range(n):
-        w = w0 + (w1 - w0) * i / max(n, 1)
-        thick(d, [pts[i], pts[i + 1]], col, max(1, round(w)))
-
-
-def bone_shape(d, a, b, wide, col, knob=None):
-    """A long bone from a to b: its shaft, and at each end two knuckles."""
-    thick(d, [a, b], col, wide)
-    r = knob or wide * 0.75
-    ux, uy = b[0] - a[0], b[1] - a[1]
-    n = math.hypot(ux, uy) or 1
-    nx, ny = -uy / n, ux / n
-    for (x, y) in (a, b):
-        for s in (-1, 1):
-            cx, cy = x + nx * s * r * 0.8, y + ny * s * r * 0.8
-            d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=C(col))
 
 
 # ── the parts ──

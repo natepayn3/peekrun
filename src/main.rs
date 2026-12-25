@@ -1,9 +1,9 @@
 //! Peek Run: a little side-scroller. Peek, a pixel-art cat girl, runs to the right through a level that never ends: hills and pits made as she
 //! goes, critters to hop over (or land on), and fish to eat.
 //!
-//! Keys: Left / Right (or A / D) run, Space (or Up, W, Z) jumps, higher the longer it is held; X (or F, or a click) bites, as a shark; P (or Esc)
-//! pauses, M mutes, R starts over, Enter starts, Q closes. A game controller works too: the stick or the cross, A to jump,
-//! Start to play.
+//! Keys: Left / Right (or A / D) run, Space (or Up, W, Z) jumps, higher the longer it is held; Down (or S) drops through a ledge;
+//! X (or F, J, or a click) bites, as a shark (or swings the dragon's bone; Akane: slashes); P (or Esc) pauses, M mutes, R starts over, Enter starts, Q closes. A game controller works too: the stick or the cross, A to jump,
+//! X or B to bite, Start to play.
 //!
 //! It is one program with everything inside it: her pictures, the typeface and the songs. What it keeps (the best score,
 //! easy mode, whether the dragon has been beaten and who runs) is in ~/.local/share/peekrun/peekrun.json.
@@ -11,12 +11,12 @@
 //!   peekrun                                     the game
 //!   peekrun --shot FILE [--at S] [--size WxH]   a test's: a picture of the game after S seconds, drawn off the screen, with no window and no sound
 //!   peekrun --bench [N]                         a test's: how long N frames take to make ready
-//!   $PEEK_DEMO=0..9|b|e|n, $PEEK_LAND=0..5        a test's: the game plays itself, in that land (see game.rs)
+//!   $PEEK_DEMO=0..9|b|e|f|n, $PEEK_LAND=0..5        a test's: the game plays itself, in that land (see game.rs)
 //!   $PEEK_WHO=0|1                               a test's: who runs (1: Akane, as if the dragon had been beaten); nothing of it is kept
 //!
 //! It runs in a browser too (web/build.sh makes the page): the page is its window, what it keeps is the browser's, each song is fetched
 //! when it is first wanted, and where fingers play, what they press is drawn over the view. There the tests are in the page's address:
-//! ?demo=0..9&land=0..5, ?touch (or $PEEK_TOUCH) to show what fingers press without one, ?fps to write how fast it is drawn, ?quiet for no sound at all.
+//! ?demo=0..9|b|e|f|n&land=0..5, ?touch (or $PEEK_TOUCH) to show what fingers press without one, ?fps to write how fast it is drawn, ?quiet for no sound at all.
 
 mod audio;
 mod canvas;
@@ -631,12 +631,14 @@ impl ApplicationHandler for App {
                     self.held.clear();
                     self.fingers.clear();
                     self.play.game.pause();
+                    self.play.events();
                 }
             }
             WindowEvent::Occluded(true) => {
                 self.held.clear();
                 self.fingers.clear();
                 self.play.game.pause();
+                self.play.events();
             }
             WindowEvent::Touch(t) => {
                 let scale = self.told();
@@ -700,6 +702,12 @@ impl ApplicationHandler for App {
             }
             _ => {}
         }
+    }
+
+    /// The game is closing, whichever way (Q, the cross, the window's own close): the score of the run it leaves is kept.
+    fn exiting(&mut self, _el: &ActiveEventLoop) {
+        self.play.game.keep_best();
+        self.play.events();
     }
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
@@ -807,7 +815,7 @@ fn main() {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("Peek Run: an endless run, for fish.\n\n  peekrun                                     the game\n  peekrun --shot FILE [--at S] [--size WxH]   a picture of it after S seconds, drawn off the screen\n  peekrun --bench [N]                         how long N frames take to make ready\n\nKeys: Left/Right or A/D run · Space, Up, W or Z jump (hold it to jump higher) · Down or S drop through a ledge · X, F or a click bite, as a shark (or swing the bone, at the dragon)\n      P or Esc pause · R start over · M sound · Enter start · Q close");
+        println!("Peek Run: an endless run, for fish.\n\n  peekrun                                     the game\n  peekrun --shot FILE [--at S] [--size WxH]   a picture of it after S seconds, drawn off the screen\n  peekrun --bench [N]                         how long N frames take to make ready\n\nKeys: Left/Right or A/D run · Space, Up, W or Z jump (hold it to jump higher) · Down or S drop through a ledge · X, F, J or a click bite, as a shark (or swing the bone, at the dragon; Akane: slash)\n      P or Esc pause · R start over · M sound · Enter start · Q close");
         return;
     }
     if args.iter().any(|a| a == "--shot" || a == "--bench") {

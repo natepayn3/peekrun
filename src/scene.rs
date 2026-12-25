@@ -61,10 +61,6 @@ const CHIP: f32 = 48.0;
 /// Where things are in the window, and the colours of the world: everything the drawing needs to know.
 #[derive(Clone, Copy)]
 pub struct K {
-    #[allow(dead_code)]
-    pub w: f32,
-    #[allow(dead_code)]
-    pub h: f32,
     pub top: f32,
     pub bot: f32,
     pub cs: f32,
@@ -340,7 +336,7 @@ impl Scene {
         let lavc = hex(0xff6a2a);
         let bunc = hex(0x9aa3b5); // the dust bunny
         K {
-            w, h, top, bot, cs, u, fx0, fy0, fw: 18.0 * cs, fh: 10.0 * cs,
+            top, bot, cs, u, fx0, fy0, fw: 18.0 * cs, fh: 10.0 * cs,
             wc: 22.0 * 1.0,
             pr: 16.0 * u,
             jy: self.shk.x * 0.05,

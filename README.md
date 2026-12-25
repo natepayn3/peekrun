@@ -17,6 +17,10 @@ Hurt, the Bone Dragon also shakes bones down from the sky with its roar, and bre
 A fall into a pit costs a heart (and the size and speed that catnip, or the oni's mask, gave her), and she comes back in a bubble, floating over the nearest ground she can stand on: it can be steered a
 little, and bursts after a moment (or when she jumps), letting her down.
 
+She starts with three hearts; one lost comes back after a while, and every hundred fish is one more to have (six at most). The score is a
+point a metre, ten a fish (a golden one counts as five) and fifteen a critter, and more for the dragon. With easy mode on (the switch on
+the title), running out of hearts does not end the run: she starts the land she is in again, or, at the dragon, the fight.
+
 At the far end of the Barrens, the last and hardest land, the Bone Dragon rises out of the ground: a wall of ribs on the right that spits
 bones. Peek picks up a bone lying in its arena and swings it (X or a click) to hit them back into its mouth; twenty hits and it falls to
 bits. Then the run goes round again from the meadow, with half as many critters again and no stars, and beating the dragon a second time
@@ -37,7 +41,8 @@ and red petals drift on the air in every land.
 
 Her dragon is another fight. It bursts out of the ground on its wings, she is lifted off her feet after it, and the two of them have it out
 in the air, the way of the old shooting games: Up and Down fly her (Left and Right a little forward and back), what it shoots comes at her
-from the right, its fire is to be kept clear of, and its bones, each in a pale light, are to be sent back into its mouth with her sword.
+from the right, its fire is to be kept clear of, and its bones, each in a pale light, are to be sent back into its mouth with her sword
+(thirty-two hits, for hers).
 Hurt, it has balls of fire that burst into rings, a flight right across the view (the lane it will take glows first), and a beam as wide as
 the view, after which it is spent a while: fly in and cut.
 
@@ -57,11 +62,12 @@ menu entry; `./install.sh --remove` takes it away.
 
 ## Keys
 
-Left/Right or A/D run · Space, Up, W or Z jump (hold to jump higher) · Down or S drop through a ledge · X, F or a click bite, as a shark (or swing the dragon's bone;
-Akane: slash) ·
+Left/Right or A/D run · Space, Up, W or Z jump (hold to jump higher) · Down or S drop through a ledge · X, F, J or a click bite, as a shark (or swing the dragon's bone;
+Akane: slash; and in the air Up and Down fly her) ·
 P or Esc pause · R start over · M sound · Enter start · Q close. A game controller works too.
 
-The best score, the fastest win, easy mode, whether the dragon has been beaten and who runs are kept in `~/.local/share/peekrun/peekrun.json`.
+The best score, the fastest win, easy mode, whether the dragon has been beaten and who runs are kept in `~/.local/share/peekrun/peekrun.json`
+(or under `$XDG_DATA_HOME`, where that is set).
 
 ## In a browser
 
@@ -70,16 +76,18 @@ The best score, the fastest win, easy mode, whether the dragon has been beaten a
     web/build.sh serve lan    # the same, to the whole network: a phone on the same Wi-Fi can open it
 
 The same game, compiled to WebAssembly: drawn with WebGPU, or WebGL where there is none. On a phone or a tablet, what a finger
-presses is drawn over the view (left and right under the left thumb, jump under the right, the jaws once she is a shark), and
-"Add to Home Screen" opens it without the browser's bars. Each song is fetched when its land is first reached; the best score is
+presses is drawn over the view (left and right under the left thumb, jump under the right, the jaws once she is a shark, or
+Akane's sword; while she flies, up and down under the left thumb), and "Add to Home Screen" opens it without the browser's bars. Each song is fetched when its land is first reached; the best score is
 kept by the browser. Needs Rust's `wasm32-unknown-unknown` target and `wasm-bindgen-cli` (see the top of `web/build.sh`).
-In the page's address, `?demo=0..9|b|e&land=0..5` makes the game play itself, and `?touch` shows what fingers press without one.
+In the page's address, `?demo=0..9|b|e|f|n&land=0..5` makes the game play itself, and `?touch` shows what fingers press without one.
 
 ## Tests (no window, no sound)
 
-    peekrun --shot out.png [--at SECONDS] [--size WxH]    # with PEEK_DEMO=0..9 the game plays itself; b: at the dragon, e: the second time, nearly beaten; f: at it with hearts to spare
+    peekrun --shot out.png [--at SECONDS] [--size WxH]    # with PEEK_DEMO=0..9 the game plays itself; b: at the dragon, e: the second time, nearly beaten; f: at it with hearts to spare; n: standing still among critters and things in the way
+                                                          # PEEK_LAND=0..5 (with PEEK_DEMO): in that land
                                                           # PEEK_WHO=1: Akane runs (and nothing is kept)
-    peekrun --bench [FRAMES]
+    peekrun --bench [FRAMES]                              # how long frames take to make ready
+    cargo test                                            # the rules, and that every song plays
 
 ## Licence
 

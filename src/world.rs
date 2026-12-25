@@ -5,7 +5,6 @@ use crate::fx::{Particles, Shape};
 use crate::game::{Game, GRAB_S, OVER, PLAY, SHOT_G, SLASH_FAR, SLASH_NEAR, SWING_S, VICTORY, WON};
 use crate::scene::{cd, fract, md, pk, rnd, sd, Scene, K};
 
-/// How tall the sheet of pictures is, in its own pixels: ten rows of her, 66 each, three left empty, two of fish, and the critters (see `critter`).
 use crate::atlas::{self as at, SHEET_H, SHEET_W};
 use crate::scene::TILE_PX;
 
@@ -936,9 +935,6 @@ fn drops(c: &mut Canvas, g: &Game, k: &K) {
     }
 }
 
-/// Peek, as a pixel-art cat girl: one picture of her sheet (peek.png, drawn by make_sprites.py: five poses across, and down it her face as it is,
-/// happy and hurt, then as a shark and as a shark biting, then the same five facing left). A tile and a half tall, standing on her feet, and blinking
-/// while nothing can hurt her. Then, as a shark, her bite.
 /// How many pictures there are of each of them (heroes.py's `ORDER`): she stands (4), blinks, runs (8), runs for joy (8), rises, hangs, falls (2),
 /// is hurt, has won (2), bends down, swings (3), goes head over heels (8), flies (4), climbs, dives, and swings in the air (3).
 const GIRL_N: usize = 49;

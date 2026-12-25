@@ -11,14 +11,14 @@
 //! way: things that fall from above where a mark on the ground says they will, ledges that crumble a moment after she lands on them, and,
 //! in the pits of the cave, the city and the wasteland, a blob of what the pit is full of that leaps out of it again and again. (Akane, who can run in Peek's place once the dragon has been beaten, has a sword instead: X slashes at any time, and what is
 //! right in front of her is gone. There are no stars for her, and where Peek would find a shark she finds a red katana, worn across her back,
-//! and makes her slash reach far. At the dragon no bone lies in the arena: her sword sends its bones back, and
+//! which makes her slash reach far. At the dragon no bone lies in the arena: her sword sends its bones back, and
 //! the two of them fight in the air, she flying up and down and it shooting at her from the right: flight.rs.)
 //!
 //! The land changes every 750 m: meadow, ice (she slides), desert (cactuses), a lava cave, a neon city and a wasteland, the Barrens, which
 //! is the hardest of them (more pits, shorter ground to land on, more critters and quicker ones). At the far end of the Barrens the Bone
 //! Dragon waits: one of the wasteland's giants, got up again, a wall of ribs on the right of the view that spits bones at her. A bone lies on
 //! the ground where the fight starts: Peek picks it up, and X (or a click) swings it. A bone she hits flies back into the dragon's mouth, and
-//! each one takes a twentieth of its life. Beaten once, the run goes round again from the meadow with half as many critters again and no stars;
+//! each one takes a twentieth of its life (Akane's has more of it: thirty-two hits). Beaten once, the run goes round again from the meadow with half as many critters again and no stars;
 //! beaten a second time, the run is won, and the time it took is what is kept. A clock over the view says how long she has been playing.
 //!
 //! Everything is in tiles: x to the right, y up from the foot of the view, which is 18 wide and 10 high. Peek is said by the middle of her feet.
@@ -224,7 +224,7 @@ pub struct Ground {
     /// How high the ground beside it is (0: a pit).
     pub l: i32,
     pub r: i32,
-    /// Where a pool of lava in it starts and how wide it is (see ground.wgsl).
+    /// Where a pool of lava in it starts and how wide it is (under 0: two of them, that wide each; see world.rs).
     pub lx: f32,
     pub lw: f32,
 }
@@ -524,7 +524,8 @@ pub struct Game {
     pub demo: bool,
     still: bool,
     pub easy: bool,
-    /// Who runs: 0 Peek, 1 Akane, the oni (hers to choose on the title once the dragon has been beaten: `unlocked`). They play alike.
+    /// Who runs: 0 Peek, 1 Akane, the oni (hers to choose on the title once the dragon has been beaten: `unlocked`). They run and jump alike;
+    /// what differs is her sword, what she picks up, her blood moon and her fight with the dragon.
     pub who: u8,
     pub unlocked: bool,
     /// Akane's streak: how many critters she has cut down one after another without being hurt (each is worth more than the last).
@@ -546,6 +547,8 @@ pub struct Game {
     gust: f32,    // how long this gust still blows
     gust_in: f32, // and how long until the next
     pub newbest: bool,
+    /// This run's score was the best yet, and is kept already, though the run goes on.
+    kept: bool,
     pub final_text: String,
     pub bid: u32,
     /// Where the last fish was eaten, and the last critter landed on.
@@ -623,7 +626,7 @@ impl Game {
             state: TITLE, cols: HashMap::new(), ground: vec![], plats: vec![], fish: vec![], foes: vec![], items: vec![], haz: vec![], drops: vec![], splashes: vec![], next_item: 0.0,
             clock: 0.0, zone: 750.0, skip: 0, land0: 0, bio: 0, regen: 0.0, gen_x: 0, gen_h: 2, last_pit: true, last_set: false, set_n: 99, uid: 0, cam: 0.0, p: Peek::default(),
             hearts: 3, max_hearts: 3, fish_n: 0, stomps: 0, far: START, best: 0, streak: 0, streak_t: 0.0, pop: String::new(), pop_t: 9.0, muted: false,
-            demo: false, still: false, easy: false, who: 0, unlocked: false, combo: 0, new_who: false, pad_a: false, pad_x: false, pad_down: false, pad_start: false, typed: String::new(), cheat: false, warp: false, nite: 0.0, wind: 0.0, gust: 0.0, gust_in: 3.0, newbest: false,
+            demo: false, still: false, easy: false, who: 0, unlocked: false, combo: 0, new_who: false, pad_a: false, pad_x: false, pad_down: false, pad_start: false, typed: String::new(), cheat: false, warp: false, nite: 0.0, wind: 0.0, gust: 0.0, gust_in: 3.0, newbest: false, kept: false,
             final_text: String::new(), bid: 0, gx: 0.0, gy: 0.0, cut: 0, sx: 0.0, sy: 0.0, events: vec![], rng: Rng::new(seed),
             lap: 1, org: START, arena: None, dragon: None, fly: None, lift: 0.0, shots: vec![], pools: vec![], bonus: 0, hx: 0.0, hy: 0.0, dhx: 0.0, dhy: 0.0, club_from: 0.0, best_time: 0.0, newbest_time: false, card_t: 0.0,
         };
@@ -995,7 +998,7 @@ impl Game {
                         self.hazard(1, xf + 1.2 + i as f32 * 3.1, hf, 1.6);
                     }
                     self.ground[gi].lx = 1.2;
-                    self.ground[gi].lw = -1.6; // (two: see ground.wgsl)
+                    self.ground[gi].lw = -1.6; // (two: see world.rs)
                 } else {
                     let w = 1.6 + self.rng.f() * 0.9;
                     let lx = 1.3 + self.rng.f() * (lf - 2.6 - w);
@@ -1294,6 +1297,7 @@ impl Game {
     /// Easy mode, out of hearts: she is back where the land she is in began (the wasteland, two lengths long: where its first began), with
     /// all her hearts, and the run goes on.
     fn again(&mut self) {
+        self.keep_best();
         // (in the dragon's arena: back a few steps before it, and the fight again from the start)
         if let Some(ax) = self.fighting().map(|a| a.x).filter(|ax| self.p.x >= *ax as f32 - 2.0) {
             self.new_world(Some(ax as f32 - 6.0));
@@ -1319,15 +1323,29 @@ impl Game {
         self.snd(Snd::Shrink);
     }
 
+    /// The score so far, kept if it is the best yet: at a game over, when a run is left before its end (started over, paused, or the game
+    /// closed), and in easy mode each time her hearts run out.
+    pub fn keep_best(&mut self) {
+        let s = self.score();
+        if s > self.best && !self.demo && !self.cheat {
+            self.best = s;
+            self.kept = true;
+            self.emit(Ev::Save);
+        }
+    }
+
+    /// Whether the score is the best there has been (it may be kept already, from earlier in this very run).
+    fn is_best(&self) -> bool {
+        let s = self.score();
+        s > 0 && !self.cheat && (s > self.best || (self.kept && s == self.best))
+    }
+
     fn game_over(&mut self) {
         self.state = OVER;
         let s = self.score();
-        self.newbest = s > self.best && s > 0 && !self.cheat;
+        self.newbest = self.is_best();
         self.final_text = format!("{} points · {} {} · {} m", commas(s), self.fish_n, if self.who == 1 { "flames" } else { "fish" }, self.dist());
-        if s > self.best && !self.demo && !self.cheat {
-            self.best = s;
-            self.emit(Ev::Save);
-        }
+        self.keep_best();
         self.snd(Snd::Over);
     }
 
@@ -1358,7 +1376,7 @@ impl Game {
         }
         self.state = WON;
         let s = self.score();
-        self.newbest = s > self.best && s > 0 && !self.cheat;
+        self.newbest = self.is_best();
         self.newbest_time = (self.best_time <= 0.0 || self.clock < self.best_time) && !self.cheat;
         self.final_text = format!("{} points · {} {} · {} m", commas(s), self.fish_n, if self.who == 1 { "flames" } else { "fish" }, self.dist());
         if !self.demo && !self.cheat {
@@ -1492,6 +1510,9 @@ impl Game {
     }
 
     pub fn new_game(&mut self) {
+        // (the run left behind, if there was one)
+        self.keep_best();
+        self.kept = false;
         // (the password's runs start just before the dragon; any other starts in the meadow)
         if !self.demo {
             self.land0 = if self.warp { 7 } else { 0 };
@@ -1507,6 +1528,8 @@ impl Game {
     pub fn pause(&mut self) {
         if self.state == PLAY {
             self.state = PAUSED;
+            // (a page can be closed without a word: a run is paused first, when it goes out of sight)
+            self.keep_best();
         }
     }
     /// Enter, or the button: play (again), or go on.
@@ -1592,9 +1615,12 @@ impl Game {
             }
             return;
         }
-        // typed while playing, n y a: on to the next land. The ground already made stays as it is; what comes after is the new land's
+        // typed while playing, n y a: on to the next land. The ground already made stays as it is; what comes after is the new land's.
+        // (what she did up to here counts; a run that skips lands sets no bests after it)
         if self.typed.ends_with("nya") && self.fighting().is_none() {
             self.typed.clear();
+            self.keep_best();
+            self.cheat = true;
             let was = self.biome(self.p.x);
             if was == 5 {
                 // (from the Barrens: on to the dragon, whose arena is the next thing made)
@@ -2411,8 +2437,8 @@ impl Game {
                     if d.cool <= 0.0 {
                         // (what next: never the same thing twice together, so each comes round often. A slam the likeliest; bones;
                         // fire, its fireballs coming down about the arena, one at her, each leaving a pool of lava a while)
-                        //  (hurt, it has more: from a third gone its roar shakes bones down from above; from two thirds it breathes fire
-                        //  along the ground, and the ledges are the only place to be; and that leaves it spent)
+                        //  (hurt, it has more: from a third gone its roar shakes bones down from above, and it breathes fire along the ground,
+                        //  more often from two thirds; the far end of the arena is the only place to be then; and that leaves it spent)
                         d.since += 1;
                         let rare = self.rng.f();
                         if self.pools.is_empty() && self.shots.is_empty() && ((ph == 3 && d.since >= 3) || (ph == 2 && d.since >= 4)) && d.last != 5 {
@@ -2649,7 +2675,7 @@ impl Game {
         }
     }
 
-    /// A bone hit back has reached its mouth: a twentieth of its life.
+    /// A bone hit back has reached its mouth, or she has hit it while it is spent: one off its life.
     fn dragon_hit(&mut self) {
         let Some(d) = self.dragon.as_mut() else { return };
         if d.phase != 2 {
@@ -2878,7 +2904,7 @@ impl Game {
                     self.hearts += 1;
                     self.emit(Ev::Healed);
                     self.snd(Snd::Star);
-                    self.shout(format!("{FISH_HEART} FISH  +1 HEART"));
+                    self.shout(format!("{FISH_HEART} {}  +1 HEART", if self.who == 1 { "FLAMES" } else { "FISH" }));
                 }
                 self.emit(Ev::Got);
             }
@@ -3168,6 +3194,94 @@ mod tests {
         g.game_over();
         assert!(!g.newbest);
         assert_eq!(g.best, 0);
+    }
+
+    #[test]
+    fn a_run_left_unfinished_still_keeps_its_best_score() {
+        // started over with R
+        let mut g = Game::new(7);
+        g.new_game();
+        g.fish_n = 50;
+        let s = g.score();
+        assert!(s > 0);
+        g.events.clear();
+        g.key_down("r");
+        assert_eq!(g.best, s);
+        assert!(g.events.iter().any(|e| matches!(e, Ev::Save)));
+        // left part way, as when the window is closed: a lower score changes nothing, a higher one is kept
+        g.events.clear();
+        g.fish_n = 1;
+        g.keep_best();
+        assert_eq!(g.best, s);
+        assert!(g.events.is_empty());
+        g.fish_n = 60;
+        let s = g.score();
+        g.keep_best();
+        assert_eq!(g.best, s);
+        // the password, typed part way through an honest run: that run's score is kept, the password's is not
+        g.fish_n = 70;
+        let s = g.score();
+        typed(&mut g, PASSWORD);
+        assert!(g.cheat);
+        assert_eq!(g.best, s);
+        g.fish_n = 5000;
+        g.key_down("r");
+        assert_eq!(g.best, s);
+    }
+
+    #[test]
+    fn easy_mode_keeps_its_best_score_each_time_her_hearts_run_out() {
+        let mut g = Game::new(7);
+        g.easy = true;
+        g.new_game();
+        g.fish_n = 50;
+        let s = g.score();
+        g.hearts = 1;
+        g.events.clear();
+        g.lose_heart();
+        assert_eq!(g.state, PLAY);
+        assert_eq!(g.best, s);
+        assert!(g.events.iter().any(|e| matches!(e, Ev::Save)));
+        // the run goes on, and is still the best there has been when it ends on the very same score
+        assert!(g.is_best());
+        // a new run that comes to the same score is not
+        g.new_game();
+        g.fish_n = 50;
+        assert_eq!(g.score(), s);
+        assert!(!g.is_best());
+    }
+
+    #[test]
+    fn a_run_that_skips_lands_sets_no_bests() {
+        let mut g = Game::new(7);
+        g.new_game();
+        g.fish_n = 50;
+        let s = g.score();
+        typed(&mut g, "nya");
+        assert_eq!(g.best, s, "what she did before it counts");
+        g.fish_n = 5000;
+        g.lap = 2;
+        g.clock = 90.0;
+        g.beaten();
+        assert_eq!(g.state, WON);
+        assert_eq!(g.best, s);
+        assert_eq!(g.best_time, 0.0);
+        assert!(!g.newbest && !g.newbest_time);
+        // the next run is an honest one again
+        g.new_game();
+        assert!(!g.cheat);
+    }
+
+    #[test]
+    fn a_pause_keeps_the_score() {
+        let mut g = Game::new(7);
+        g.new_game();
+        g.fish_n = 50;
+        g.pause();
+        assert_eq!(g.best, g.score());
+        g.go();
+        g.game_over();
+        assert!(g.newbest);
     }
 
     #[test]
