@@ -91,5 +91,9 @@ In the page's address, `?demo=0..9|b|e|f|n&land=0..5` makes the game play itself
 
 ## Licence
 
-MIT (see `LICENSE`). The typeface, Space Grotesk, is under the SIL Open Font License (`assets/SpaceGrotesk-OFL.txt`).
+The code is MIT (see `LICENSE`).
+
+**The music is not.** Every song in `assets/songs` is by natepayn3, all rights reserved: play it in the game, but do not reuse it (see `LICENSE-MUSIC.md`).
+
+The typeface, Space Grotesk, is under the SIL Open Font License (`assets/SpaceGrotesk-OFL.txt`).
 Written with the help of an AI assistant (Claude).
